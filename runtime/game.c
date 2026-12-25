@@ -1,27 +1,67 @@
-/* game.c - the few facts about Catz that pcrecomp's Win16 host runtime needs.
- * See <pcrecomp>/runtime/win16/host/recomp_game.h for what each field does. */
+/* game.c - the Oddballz facts pcrecomp's Win16 host runtime needs. */
 #include "recomp_game.h"
+#include "ne_resources.h"
+extern const char *recomp_resource_module_leaf(uint16_t hinst);
+#include <string.h>
+#include <strings.h>
+
+static int intro_alias(uint16_t hinst, const char *name, int ordinal,
+                       uint16_t *seg, uint16_t *off) {
+    const char *leaf = recomp_resource_module_leaf(hinst);
+    if (!leaf) return 0;
+    int is_intro = !strcasecmp(leaf, "ODDZITRO.DLL") || !strcasecmp(leaf, "ODDZITRX.DLL") ||
+                   !strcasecmp(leaf, "ODDZREZ.DLL") || !strcasecmp(leaf, "ODDZREZX.DLL") ||
+                   !strcasecmp(leaf, "ODDZSND.DLL") || !strcasecmp(leaf, "ODDZSNDX.DLL");
+    int is_egg = 0;
+    if (!is_intro) {
+        static const char *const eggs[] = {
+            "DYNAROO.ODD","DYNAROO.ODX","HONKER.ODD","HONKER.ODX",
+            "LIPS.ODD","LIPS.ODX","MODVARK.ODD","MODVARK.ODX",
+            "QUADRPUS.ODD","QUADRPUS.ODX","WALRET.ODD","WALRET.ODX",
+            "ZOTT.ODD","ZOTT.ODX",
+        };
+        for (unsigned i = 0; i < sizeof eggs / sizeof eggs[0]; i++)
+            if (!strcasecmp(leaf, eggs[i])) { is_egg = 1; break; }
+    }
+    const RecompModule *target = NULL;
+    if (is_intro) {
+        for (int i = 0; i < RECOMP_NUM_MODULES; i++)
+            if (!strcasecmp(RECOMP_MODULES[i].file, "ODDZITRO.DLL")) { target = &RECOMP_MODULES[i]; break; }
+        if (!target) return 0;
+        if (!((name && (!strcasecmp(name, "_GetDLLVersion") || !strcasecmp(name, "WEP")))
+              || (!name && (ordinal == 1 || ordinal == 2))))
+            return 0;
+    } else if (is_egg) {
+        for (int i = 0; i < RECOMP_NUM_MODULES; i++)
+            if (!strcasecmp(RECOMP_MODULES[i].file, "WALRET.ODD")) { target = &RECOMP_MODULES[i]; break; }
+        if (!target) return 0;
+        if (!((name && (!strcasecmp(name, "@GetEggResourceInstance$qv") || !strcasecmp(name, "WEP")))
+              || (!name && (ordinal == 1 || ordinal == 2))))
+            return 0;
+    } else {
+        return 0;
+    }
+    return ne_proc_address(target->dgroup, name, ordinal, seg, off);
+}
 
 const RecompGame recomp_game = {
-    .title      = "Catz",
-    .guest_dir  = "C:\\CATZ",
-    /* LASTCAT.INI holds "This Last Cat", the pet file loaded at startup. */
-    .ini_fallbacks = { "LASTCAT.INI", "KITTENZ.INI", NULL },
-    /* The engine builds C:\CATZ\ptzfiles\... paths for its pet data. */
+    .title      = "Oddballz",
+    .guest_dir  = "C:\\ODDBALLZ",
+    .ini_fallbacks = { "ODDBALLZ.INI", "Oddballz.ini", NULL },
     .path_anchor = "ptzfiles",
-    /* A save from before the backdrop key existed has none, and an empty
-       name locked the screen after adopting a cat. */
-    .ini_defaults = { "playpenBitmap", "PLAIN.BMP", NULL },
-    .palette_type = 0x7F03, .palette_id = 10256,   /* PALT 10256 */
+    .ini_defaults = { "Playpen Bitmap", "PLAIN.BMP", NULL },
+    .palette_type = 0, .palette_id = 0,
     .resource_tags = 1,
-    .resource_fallback = 1,     /* the engine asks the WAD for CATZDLL strings */
+    .resource_fallback = 0,
     .serial_key = "Serial Number",
-    .serial_help =
-        "[catz] No serial number found. Catz (1996) asks for one at first run.\n"
-        "[catz] Supply your own, from your own copy of the game, by creating\n"
-        "[catz]   %s/catz.ini\n"
-        "[catz] containing:\n"
-        "[catz]   [Catz]\n"
-        "[catz]   Serial Number=XXXX-XXXX-XXXX\n"
-        "[catz] Without it the engine stops on its registration screen.\n",
+    .serial_help = "[oddballz] Supply your own serial in %s/ODDBALLZ.INI under [ODDBALLZ].\n",
+    .real_windows = 0,
+    .proc_address = intro_alias,
+    .create_message = 0,
+    .destroy_message = 0,
+    .wing_screen_palette = 0,
+    .static_colors = 0,
+    .start = NULL,
+    .selector_step = 1,
+    .real_clock = 1,
 };
