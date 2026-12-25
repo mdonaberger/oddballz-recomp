@@ -13,6 +13,8 @@
  * Drawing (GDI/WinG) is layered on top as the engine calls it.
  */
 #include "runtime_api.h"
+void host_pump_input(void);
+void gdi_note(const char *);
 #include "ne_resources.h"
 #include "recomp_game.h"
 #include <stdio.h>
@@ -393,6 +395,7 @@ static const char *fallback_class(void) {
 /* ===== USER: window class + creation ===== */
 
 void USER_REGISTERCLASS(CPU *cpu) {
+    gdi_note("USER_REGISTERCLASS");
     /* Win16 WNDCLASS: style@0(2) lpfnWndProc@2(4 far) cbClsExtra@6 cbWndExtra@8
      * hInstance@10 hIcon@12 hCursor@14 hbrBackground@16 lpszMenuName@18(4)
      * lpszClassName@22(4). */
@@ -436,6 +439,7 @@ void USER_REGISTERCLASS(CPU *cpu) {
 }
 
 void USER_CREATEWINDOW(CPU *cpu) {
+    gdi_note("USER_CREATEWINDOW");
     /* CreateWindow(lpClassName@26, lpWindowName@22, dwStyle@18, x@16, y@14,
      * nWidth@12, nHeight@10, hWndParent@8, hMenu@6, hInstance@4, lpParam@0).
      * Every argument used to be ignored, so the engine's window was created as
@@ -566,6 +570,7 @@ void USER_CREATEWINDOW(CPU *cpu) {
  * message to the real DefWindowProc. Win16 window procs return a LONG in DX:AX.
  * Args are PASCAL: hwnd, msg, wParam, lParam. */
 void USER_DEFWINDOWPROC(CPU *cpu) {
+    gdi_note("USER_DEFWINDOWPROC");
     uint16_t gh   = b_a16(cpu, 8);
     UINT     msg  = b_a16(cpu, 6);
     WPARAM   wp   = b_a16(cpu, 4);
@@ -603,6 +608,7 @@ void USER_DEFWINDOWPROC(CPU *cpu) {
 /* Both of these were stubs, so nothing could ever close: the engine's WM_CLOSE
  * handler called DestroyWindow, it did nothing, and the window stayed up. */
 void USER_DESTROYWINDOW(CPU *cpu) {
+    gdi_note("USER_DESTROYWINDOW");
     uint16_t g = b_a16(cpu, 0);
     HWND h = get_hwnd(g);
     if (h) { DestroyWindow(h); if (g < MAXH) g_hwnd[g] = NULL; }
@@ -611,6 +617,7 @@ void USER_DESTROYWINDOW(CPU *cpu) {
 }
 
 void USER_POSTQUITMESSAGE(CPU *cpu) {
+    gdi_note("USER_POSTQUITMESSAGE");
     PostQuitMessage((int)(int16_t)b_a16(cpu, 0));
     cpu->ax = 0;
     b_ret(cpu, 2);
@@ -621,7 +628,8 @@ void USER_POSTQUITMESSAGE(CPU *cpu) {
  * creating it -- leaving that visible put a second window full of older frames
  * on top of the playpen, which is indistinguishable from the pet smearing.
  * Win16 SW_* values match Win32, so pass it straight through. */
-void USER_SHOWWINDOW(CPU *cpu) {          /* (hwnd@2, nCmdShow@0) */
+void USER_SHOWWINDOW(CPU *cpu) {
+    gdi_note("USER_SHOWWINDOW");          /* (hwnd@2, nCmdShow@0) */
     HWND h = get_hwnd(b_a16(cpu, 2));
     int cmd = (int)(int16_t)b_a16(cpu, 0);
     if (getenv("RECOMP_LOG_WINPOS")) fprintf(stderr, "[winpos] ShowWindow(guest %u, %d)\n", b_a16(cpu, 2), cmd);
@@ -663,6 +671,7 @@ void USER_SHOWWINDOW(CPU *cpu) {          /* (hwnd@2, nCmdShow@0) */
 }
 
 void USER_UPDATEWINDOW(CPU *cpu) {
+    gdi_note("USER_UPDATEWINDOW");
     HWND h = get_hwnd(b_a16(cpu, 0));
     if (h) UpdateWindow(h);
     cpu->ax = 0; b_ret(cpu, 2);
@@ -672,14 +681,16 @@ void USER_UPDATEWINDOW(CPU *cpu) {
  * These were stubs returning 0. The engine treats a null GDI handle as fatal:
  * XDrawPort's brush creation throws "exception 2" at WDRAW.CPP:1935 the moment
  * CreateSolidBrush comes back 0, which is where the first real frame died. */
-void GDI_CREATESOLIDBRUSH(CPU *cpu) {          /* (COLORREF@0) */
+void GDI_CREATESOLIDBRUSH(CPU *cpu) {
+    gdi_note("GDI_CREATESOLIDBRUSH");          /* (COLORREF@0) */
     COLORREF c = (COLORREF)recomp_guest_color(b_a32(cpu, 0));
     if (getenv("RECOMP_LOG_COLOR")) fprintf(stderr, "[color] brush %08lX -> %06lX\n", (unsigned long)b_a32(cpu, 0), (unsigned long)c);
     cpu->ax = put_hgdi(CreateSolidBrush(c));
     b_ret(cpu, 4);
 }
 
-void GDI_CREATEPEN(CPU *cpu) {                 /* (style@6, width@4, colour@0) */
+void GDI_CREATEPEN(CPU *cpu) {
+    gdi_note("GDI_CREATEPEN");                 /* (style@6, width@4, colour@0) */
     int style = (int16_t)b_a16(cpu, 6);
     int width = (int16_t)b_a16(cpu, 4);
     COLORREF c = (COLORREF)recomp_guest_color(b_a32(cpu, 0));
@@ -687,14 +698,16 @@ void GDI_CREATEPEN(CPU *cpu) {                 /* (style@6, width@4, colour@0) *
     b_ret(cpu, 8);
 }
 
-void GDI_GETSTOCKOBJECT(CPU *cpu) {            /* (index@0) */
+void GDI_GETSTOCKOBJECT(CPU *cpu) {
+    gdi_note("GDI_GETSTOCKOBJECT");            /* (index@0) */
     uint16_t g = put_hgdi(GetStockObject((int)(int16_t)b_a16(cpu, 0)));
     if (g) g_gdi_stock[g - GDI_BASE] = 1;
     cpu->ax = g;
     b_ret(cpu, 2);
 }
 
-void GDI_SELECTOBJECT(CPU *cpu) {              /* (hdc@2, hgdiobj@0) -> previous */
+void GDI_SELECTOBJECT(CPU *cpu) {
+    gdi_note("GDI_SELECTOBJECT");              /* (hdc@2, hgdiobj@0) -> previous */
     uint16_t gdc = b_a16(cpu, 2), gob = b_a16(cpu, 0);
     /* A WinG surface is not a real GDI object here; selecting one just records
        which surface that WinG DC draws to and blits from. */
@@ -717,7 +730,8 @@ void GDI_SELECTOBJECT(CPU *cpu) {              /* (hdc@2, hgdiobj@0) -> previous
     b_ret(cpu, 4);
 }
 
-void GDI_DELETEOBJECT(CPU *cpu) {              /* (hgdiobj@0) */
+void GDI_DELETEOBJECT(CPU *cpu) {
+    gdi_note("GDI_DELETEOBJECT");              /* (hgdiobj@0) */
     uint16_t g = b_a16(cpu, 0);
     HGDIOBJ o = get_hgdi(g);
     if (o && g >= GDI_BASE && !g_gdi_stock[g - GDI_BASE]) { DeleteObject(o); g_gdi[g - GDI_BASE] = NULL; }
@@ -725,7 +739,8 @@ void GDI_DELETEOBJECT(CPU *cpu) {              /* (hgdiobj@0) */
     b_ret(cpu, 2);
 }
 
-void GDI_CREATECOMPATIBLEDC(CPU *cpu) {        /* (hdc@0) */
+void GDI_CREATECOMPATIBLEDC(CPU *cpu) {
+    gdi_note("GDI_CREATECOMPATIBLEDC");        /* (hdc@0) */
     uint16_t g0 = b_a16(cpu, 0);
     HDC dc = wing_is_dc(g0) ? wing_state_dc(cpu, g0) : get_hdc(g0);
     HDC mem = CreateCompatibleDC(dc);
@@ -733,7 +748,8 @@ void GDI_CREATECOMPATIBLEDC(CPU *cpu) {        /* (hdc@0) */
     b_ret(cpu, 2);
 }
 
-void GDI_DELETEDC(CPU *cpu) {                  /* (hdc@0) */
+void GDI_DELETEDC(CPU *cpu) {
+    gdi_note("GDI_DELETEDC");                  /* (hdc@0) */
     uint16_t g = b_a16(cpu, 0);
     HDC dc = get_hdc(g);
     if (dc) DeleteDC(dc);
@@ -788,6 +804,7 @@ static int CALLBACK efs_cb(const LOGFONTA *lf, const TEXTMETRICA *tm, DWORD type
 }
 
 void GDI_ENUMFONTFAMILIES(CPU *cpu) {
+    gdi_note("GDI_ENUMFONTFAMILIES");
     uint32_t lparam = b_a32(cpu, 0);
     uint16_t po = b_a16(cpu, 4), ps = b_a16(cpu, 6);
     uint16_t fo = b_a16(cpu, 8), fs = b_a16(cpu, 10);
@@ -815,6 +832,7 @@ void GDI_ENUMFONTFAMILIES(CPU *cpu) {
  * Win16 and Win32 both want each row padded to a WORD, so the bits go as is.
  * CivNet makes its buttons' and list icons' masks with it. */
 void GDI_CREATEBITMAP(CPU *cpu) {
+    gdi_note("GDI_CREATEBITMAP");
     int w = (int16_t)b_a16(cpu, 10), h = (int16_t)b_a16(cpu, 8);
     UINT planes = b_a16(cpu, 6) & 0xFF, bpp = b_a16(cpu, 4) & 0xFF;
     uint16_t bo = b_a16(cpu, 0), bs = b_a16(cpu, 2);
@@ -830,13 +848,15 @@ void GDI_CREATEBITMAP(CPU *cpu) {
 /* GetBitmapDimensionEx(hbm@4, lpSize@0/2): the dimension SetBitmapDimensionEx
  * recorded, which nobody sets: 0 x 0. */
 void GDI_GETBITMAPDIMENSIONEX(CPU *cpu) {
+    gdi_note("GDI_GETBITMAPDIMENSIONEX");
     uint16_t po = b_a16(cpu, 0), ps = b_a16(cpu, 2);
     if (ps) { mem_write16(cpu, ps, po, 0); mem_write16(cpu, ps, (uint16_t)(po + 2), 0); }
     cpu->ax = 1;
     b_ret(cpu, 6);
 }
 
-void GDI_CREATECOMPATIBLEBITMAP(CPU *cpu) {    /* (hdc@4, w@2, h@0) */
+void GDI_CREATECOMPATIBLEBITMAP(CPU *cpu) {
+    gdi_note("GDI_CREATECOMPATIBLEBITMAP");    /* (hdc@4, w@2, h@0) */
     uint16_t g0 = b_a16(cpu, 4);
     HDC dc = wing_is_dc(g0) ? wing_state_dc(cpu, g0) : get_hdc(g0);
     int w = (int16_t)b_a16(cpu, 2), h = (int16_t)b_a16(cpu, 0);
@@ -857,6 +877,7 @@ void GDI_CREATECOMPATIBLEBITMAP(CPU *cpu) {    /* (hdc@4, w@2, h@0) */
  * written to *lpSize. Unanswered, CivNet sized its dialog's text lines from
  * whatever the stack held: 8,619 pixels wide. */
 void GDI_GETTEXTEXTENTPOINT(CPU *cpu) {
+    gdi_note("GDI_GETTEXTEXTENTPOINT");
     uint16_t g = b_a16(cpu, 10);
     uint16_t so = b_a16(cpu, 6), ss = b_a16(cpu, 8);
     int n = (int16_t)b_a16(cpu, 4);
@@ -878,6 +899,7 @@ void GDI_GETTEXTEXTENTPOINT(CPU *cpu) {
 }
 
 void GDI_GETTEXTEXTENT(CPU *cpu) {
+    gdi_note("GDI_GETTEXTEXTENT");
     uint16_t g  = b_a16(cpu, 6);
     uint16_t so = b_a16(cpu, 2), ss = b_a16(cpu, 4);
     int n       = (int16_t)b_a16(cpu, 0);
@@ -900,7 +922,9 @@ void GDI_GETTEXTEXTENT(CPU *cpu) {
  * tracking, its drag loops and its hit testing all ask GetAsyncKeyState. Stubbed
  * to 0 it read "never pressed", so a menu item highlighted and then immediately
  * auto-unselected without ever running: most of the Options menu did nothing. */
-void USER_GETASYNCKEYSTATE(CPU *cpu) {         /* (vKey@0) */
+void USER_GETASYNCKEYSTATE(CPU *cpu) {
+    gdi_note("USER_GETASYNCKEYSTATE");         /* (vKey@0) */
+    host_pump_input();
     int vk = (int16_t)b_a16(cpu, 0);
     /* RECOMP_CURSOR pins the pointer for testing; let it pin the button too, as
        "x,y,b", or a scripted click could never work the menus. */
@@ -927,7 +951,8 @@ void USER_GETASYNCKEYSTATE(CPU *cpu) {         /* (vKey@0) */
     b_ret(cpu, 2);
 }
 
-void USER_SWAPMOUSEBUTTON(CPU *cpu) {          /* (fSwap@0) -> previous */
+void USER_SWAPMOUSEBUTTON(CPU *cpu) {
+    gdi_note("USER_SWAPMOUSEBUTTON");          /* (fSwap@0) -> previous */
     /* Report the setting, never change it. The real call swaps the buttons
        system-wide, and the engine passes 0 -- which would quietly un-swap the
        mouse of anyone running left-handed. */
@@ -935,7 +960,8 @@ void USER_SWAPMOUSEBUTTON(CPU *cpu) {          /* (fSwap@0) -> previous */
     b_ret(cpu, 2);
 }
 
-void USER_SETWINDOWTEXT(CPU *cpu) {            /* (hWnd@4, lpString@0/2) */
+void USER_SETWINDOWTEXT(CPU *cpu) {
+    gdi_note("USER_SETWINDOWTEXT");            /* (hWnd@4, lpString@0/2) */
     HWND h = get_hwnd(b_a16(cpu, 4));
     uint16_t off = b_a16(cpu, 0), seg = b_a16(cpu, 2);
     char buf[256] = "";
@@ -949,6 +975,7 @@ void USER_SETWINDOWTEXT(CPU *cpu) {            /* (hWnd@4, lpString@0/2) */
    real; any other handle (the PF Magic engines draw their own menus) means
    the window's system menu, as before. */
 void USER_CHECKMENUITEM(CPU *cpu) {
+    gdi_note("USER_CHECKMENUITEM");
     HMENU m = get_hmenu(b_a16(cpu, 4));
     if (!m) m = GetSystemMenu(g_main_hwnd, FALSE);
     DWORD prev = m ? CheckMenuItem(m, b_a16(cpu, 2), b_a16(cpu, 0)) : (DWORD)-1;
@@ -973,7 +1000,8 @@ static uint16_t put_hcur(HCURSOR h) {
     g_cur[g_ncur] = h; return (uint16_t)g_ncur++;
 }
 
-void USER_LOADCURSOR(CPU *cpu) {               /* (hInstance@4, lpCursorName@0/2) */
+void USER_LOADCURSOR(CPU *cpu) {
+    gdi_note("USER_LOADCURSOR");               /* (hInstance@4, lpCursorName@0/2) */
     uint16_t inst = b_a16(cpu, 4);
     uint16_t noff = b_a16(cpu, 0), nseg = b_a16(cpu, 2);
     HCURSOR h = NULL;
@@ -991,7 +1019,8 @@ void USER_LOADCURSOR(CPU *cpu) {               /* (hInstance@4, lpCursorName@0/2
     b_ret(cpu, 6);
 }
 
-void USER_SETCURSOR(CPU *cpu) {                /* (hCursor@0) -> previous */
+void USER_SETCURSOR(CPU *cpu) {
+    gdi_note("USER_SETCURSOR");                /* (hCursor@0) -> previous */
     uint16_t g = b_a16(cpu, 0);
     HCURSOR h = (g && g < MAXCUR) ? g_cur[g] : NULL;
     HCURSOR prev = SetCursor(h);
@@ -999,7 +1028,8 @@ void USER_SETCURSOR(CPU *cpu) {                /* (hCursor@0) -> previous */
     b_ret(cpu, 2);
 }
 
-void USER_SETCAPTURE(CPU *cpu) {               /* (hWnd@0) -> previous */
+void USER_SETCAPTURE(CPU *cpu) {
+    gdi_note("USER_SETCAPTURE");               /* (hWnd@0) -> previous */
     HWND h = get_hwnd(b_a16(cpu, 0));
     HWND prev = h ? SetCapture(h) : NULL;
     cpu->ax = prev ? put_hwnd(prev) : 0;
@@ -1007,6 +1037,7 @@ void USER_SETCAPTURE(CPU *cpu) {               /* (hWnd@0) -> previous */
 }
 
 void USER_RELEASECAPTURE(CPU *cpu) {
+    gdi_note("USER_RELEASECAPTURE");
     cpu->ax = (uint16_t)ReleaseCapture();
     b_ret(cpu, 0);
 }
@@ -1017,6 +1048,7 @@ void USER_RELEASECAPTURE(CPU *cpu) {
  * the default system font, which is why the shelf's caption did not look
  * right. */
 void GDI_CREATEFONTINDIRECT(CPU *cpu) {
+    gdi_note("GDI_CREATEFONTINDIRECT");
     uint16_t o = b_a16(cpu, 0), sg = b_a16(cpu, 2);
     if (!sg) { cpu->ax = 0; b_ret(cpu, 4); return; }
     LOGFONTA lf;
@@ -1044,7 +1076,8 @@ static HDC draw_dc(CPU *cpu, uint16_t g, RECT b, RECT *used, int *wing);
 /* GetSysColor returned 0 -- black -- for every system colour, and the engine
  * paints its own window chrome (the toy shelf's caption bar and the frames
  * round its buttons) out of them. */
-void USER_GETSYSCOLOR(CPU *cpu) {              /* (nIndex@0) */
+void USER_GETSYSCOLOR(CPU *cpu) {
+    gdi_note("USER_GETSYSCOLOR");              /* (nIndex@0) */
     COLORREF c = GetSysColor((int)(int16_t)b_a16(cpu, 0));
     cpu->ax = (uint16_t)(c & 0xFFFF); cpu->dx = (uint16_t)(c >> 16);
     b_ret(cpu, 2);
@@ -1053,6 +1086,7 @@ void USER_GETSYSCOLOR(CPU *cpu) {              /* (nIndex@0) */
 /* TextOut(hdc@10, x@8, y@6, lpString@2/4, nCount@0): exactly nCount bytes,
  * no terminator needed. */
 void GDI_TEXTOUT(CPU *cpu) {
+    gdi_note("GDI_TEXTOUT");
     uint16_t g = b_a16(cpu, 10);
     int x = (int16_t)b_a16(cpu, 8), y = (int16_t)b_a16(cpu, 6);
     uint16_t so = b_a16(cpu, 2), ss = b_a16(cpu, 4);
@@ -1097,6 +1131,7 @@ int recomp_gdi_bitblt(CPU *cpu) {
  * cbCount@4, lpDx@0/2): TextOut with an optional clip/opaque rectangle and
  * per-character advances. CivNet draws every label of its own controls with it. */
 void GDI_EXTTEXTOUT(CPU *cpu) {
+    gdi_note("GDI_EXTTEXTOUT");
     uint16_t g = b_a16(cpu, 20);
     int x = (int16_t)b_a16(cpu, 18), y = (int16_t)b_a16(cpu, 16);
     UINT opt = b_a16(cpu, 14);
@@ -1126,7 +1161,8 @@ void GDI_EXTTEXTOUT(CPU *cpu) {
     b_ret(cpu, 22);
 }
 
-void GDI_GETTEXTALIGN(CPU *cpu) {              /* (hdc@0) */
+void GDI_GETTEXTALIGN(CPU *cpu) {
+    gdi_note("GDI_GETTEXTALIGN");              /* (hdc@0) */
     HDC dc = get_hdc(b_a16(cpu, 0));
     cpu->ax = (uint16_t)(dc ? GetTextAlign(dc) : 0);
     b_ret(cpu, 2);
@@ -1134,7 +1170,8 @@ void GDI_GETTEXTALIGN(CPU *cpu) {              /* (hdc@0) */
 
 /* UnrealizeObject(hgdiobj): resets a brush origin or a palette's mapping;
  * Win32 does both for itself. */
-void GDI_UNREALIZEOBJECT(CPU *cpu) { cpu->ax = 1; b_ret(cpu, 2); }
+void GDI_UNREALIZEOBJECT(CPU *cpu) {
+    gdi_note("GDI_UNREALIZEOBJECT"); cpu->ax = 1; b_ret(cpu, 2); }
 
 /* Window properties. A name whose segment is 0 is an atom (MAKEINTATOM);
  * the 16-bit data handle rides in the Win32 HANDLE. */
@@ -1143,19 +1180,22 @@ static LPCSTR prop_name(CPU *cpu, uint16_t seg, uint16_t off, char *buf, int max
     b_asciiz(cpu, seg, off, buf, max);
     return buf;
 }
-void USER_SETPROP(CPU *cpu) {                  /* (hwnd@6, lpString@2/4, hData@0) */
+void USER_SETPROP(CPU *cpu) {
+    gdi_note("USER_SETPROP");                  /* (hwnd@6, lpString@2/4, hData@0) */
     char nm[256]; HWND h = get_hwnd(b_a16(cpu, 6));
     LPCSTR p = prop_name(cpu, b_a16(cpu, 4), b_a16(cpu, 2), nm, sizeof nm);
     cpu->ax = (uint16_t)(h && SetPropA(h, p, (HANDLE)(uintptr_t)b_a16(cpu, 0)));
     b_ret(cpu, 8);
 }
-void USER_GETPROP(CPU *cpu) {                  /* (hwnd@4, lpString@0/2) */
+void USER_GETPROP(CPU *cpu) {
+    gdi_note("USER_GETPROP");                  /* (hwnd@4, lpString@0/2) */
     char nm[256]; HWND h = get_hwnd(b_a16(cpu, 4));
     LPCSTR p = prop_name(cpu, b_a16(cpu, 2), b_a16(cpu, 0), nm, sizeof nm);
     cpu->ax = (uint16_t)(uintptr_t)(h ? GetPropA(h, p) : NULL);
     b_ret(cpu, 6);
 }
-void USER_REMOVEPROP(CPU *cpu) {               /* (hwnd@4, lpString@0/2) */
+void USER_REMOVEPROP(CPU *cpu) {
+    gdi_note("USER_REMOVEPROP");               /* (hwnd@4, lpString@0/2) */
     char nm[256]; HWND h = get_hwnd(b_a16(cpu, 4));
     LPCSTR p = prop_name(cpu, b_a16(cpu, 2), b_a16(cpu, 0), nm, sizeof nm);
     cpu->ax = (uint16_t)(uintptr_t)(h ? RemovePropA(h, p) : NULL);
@@ -1164,6 +1204,7 @@ void USER_REMOVEPROP(CPU *cpu) {               /* (hwnd@4, lpString@0/2) */
 
 /* DrawText(hdc@12, lpString@8/10, nCount@6, lpRect@2/4, uFormat@0) */
 void USER_DRAWTEXT(CPU *cpu) {
+    gdi_note("USER_DRAWTEXT");
     uint16_t g = b_a16(cpu, 12);
     uint16_t so = b_a16(cpu, 8), ss = b_a16(cpu, 10);
     int n       = (int16_t)b_a16(cpu, 6);
@@ -1205,7 +1246,8 @@ static HDC draw_dc(CPU *cpu, uint16_t g, RECT b, RECT *used, int *wing) {
  * cat's thought cloud among them, which is why a bottle taken off the shelf
  * vanished while the ball-based toys, drawn by the engine's own rasteriser,
  * came out fine. */
-void GDI_ELLIPSE(CPU *cpu) {                   /* (hdc@8,l@6,t@4,r@2,b@0) */
+void GDI_ELLIPSE(CPU *cpu) {
+    gdi_note("GDI_ELLIPSE");                   /* (hdc@8,l@6,t@4,r@2,b@0) */
     if (getenv("ODD_TRACE_SHAPE")) { static int n; if (n++<10) fprintf(stderr,"[shape] GDI_ELLIPSE entered hdc=%u\n", b_a16(cpu,8)); }
     uint16_t g = b_a16(cpu, 8);
     RECT r = { (int16_t)b_a16(cpu, 6), (int16_t)b_a16(cpu, 4),
@@ -1217,7 +1259,8 @@ void GDI_ELLIPSE(CPU *cpu) {                   /* (hdc@8,l@6,t@4,r@2,b@0) */
     b_ret(cpu, 10);
 }
 
-void GDI_RECTANGLE(CPU *cpu) {                 /* (hdc@8,l@6,t@4,r@2,b@0) */
+void GDI_RECTANGLE(CPU *cpu) {
+    gdi_note("GDI_RECTANGLE");                 /* (hdc@8,l@6,t@4,r@2,b@0) */
     if (getenv("ODD_TRACE_SHAPE")) { static int n; if (n++<15) fprintf(stderr,"[shape] GDI_RECTANGLE hdc=%u %d,%d-%d,%d\n", b_a16(cpu,8),(int16_t)b_a16(cpu,6),(int16_t)b_a16(cpu,4),(int16_t)b_a16(cpu,2),(int16_t)b_a16(cpu,0)); }
     uint16_t g = b_a16(cpu, 8);
     RECT r = { (int16_t)b_a16(cpu, 6), (int16_t)b_a16(cpu, 4),
@@ -1230,7 +1273,10 @@ void GDI_RECTANGLE(CPU *cpu) {                 /* (hdc@8,l@6,t@4,r@2,b@0) */
 }
 
 /* Polygon(hdc@6, lpPoints@2/4, nCount@0). Win16 POINT is two 16-bit ints. */
+unsigned long g_shape_rect, g_shape_ell, g_shape_poly, g_shape_line, g_shape_pat, g_shape_setdib, g_shape_dib;
 void GDI_POLYGON(CPU *cpu) {
+    gdi_note("GDI_POLYGON");
+    g_shape_poly++;
     if (getenv("ODD_TRACE_SHAPE")) { static int n; if (n++<10) fprintf(stderr,"[shape] GDI_POLYGON entered hdc=%u n=%d\n", b_a16(cpu,6), (int16_t)b_a16(cpu,0)); }
     uint16_t g  = b_a16(cpu, 6);
     uint16_t po = b_a16(cpu, 2), ps = b_a16(cpu, 4);
@@ -1258,6 +1304,7 @@ void GDI_POLYGON(CPU *cpu) {
 
 /* FrameRect(hdc@6, lprc@2/4, hbr@0) */
 void USER_FRAMERECT(CPU *cpu) {
+    gdi_note("USER_FRAMERECT");
     uint16_t g  = b_a16(cpu, 6);
     uint16_t ro = b_a16(cpu, 2), rs = b_a16(cpu, 4);
     HBRUSH br   = (HBRUSH)get_hgdi(b_a16(cpu, 0));
@@ -1277,7 +1324,8 @@ void USER_FRAMERECT(CPU *cpu) {
 
 /* These three return the PREVIOUS value, which the engine saves and restores,
    so a stubbed 0 does not merely lose a colour -- it corrupts the restore. */
-void GDI_SETBKCOLOR(CPU *cpu) {                /* (hdc@4, COLORREF@0) */
+void GDI_SETBKCOLOR(CPU *cpu) {
+    gdi_note("GDI_SETBKCOLOR");                /* (hdc@4, COLORREF@0) */
     uint16_t g = b_a16(cpu, 4);
     HDC dc = wing_is_dc(g) ? wing_state_dc(cpu, g) : get_hdc(g);
     COLORREF prev = dc ? SetBkColor(dc, (COLORREF)recomp_guest_color(b_a32(cpu, 0))) : 0;
@@ -1285,7 +1333,8 @@ void GDI_SETBKCOLOR(CPU *cpu) {                /* (hdc@4, COLORREF@0) */
     b_ret(cpu, 6);
 }
 
-void GDI_SETTEXTCOLOR(CPU *cpu) {              /* (hdc@4, COLORREF@0) */
+void GDI_SETTEXTCOLOR(CPU *cpu) {
+    gdi_note("GDI_SETTEXTCOLOR");              /* (hdc@4, COLORREF@0) */
     uint16_t g = b_a16(cpu, 4);
     HDC dc = wing_is_dc(g) ? wing_state_dc(cpu, g) : get_hdc(g);
     if (getenv("RECOMP_LOG_COLOR")) fprintf(stderr, "[color] text %08lX -> %06lX\n", (unsigned long)b_a32(cpu, 0), (unsigned long)recomp_guest_color(b_a32(cpu, 0)));
@@ -1294,14 +1343,17 @@ void GDI_SETTEXTCOLOR(CPU *cpu) {              /* (hdc@4, COLORREF@0) */
     b_ret(cpu, 6);
 }
 
-void GDI_SETBKMODE(CPU *cpu) {                 /* (hdc@2, mode@0) */
+void GDI_SETBKMODE(CPU *cpu) {
+    gdi_note("GDI_SETBKMODE");                 /* (hdc@2, mode@0) */
     uint16_t g = b_a16(cpu, 2);
     HDC dc = wing_is_dc(g) ? wing_state_dc(cpu, g) : get_hdc(g);
     cpu->ax = (uint16_t)(dc ? SetBkMode(dc, (int16_t)b_a16(cpu, 0)) : 0);
     b_ret(cpu, 4);
 }
 
-void GDI_PATBLT(CPU *cpu) {                    /* (hdc@12,x@10,y@8,w@6,h@4,rop@0) */
+void GDI_PATBLT(CPU *cpu) {
+    gdi_note("GDI_PATBLT");                    /* (hdc@12,x@10,y@8,w@6,h@4,rop@0) */
+    g_shape_pat++;
     uint16_t g = b_a16(cpu, 12);
     if (getenv("ODD_TRACE_FILL")) { static int n; if (n++ < 30)
         fprintf(stderr, "[fill] PatBlt hdc=%u %d,%d %dx%d rop=%08lX\n", g,
@@ -1317,7 +1369,8 @@ void GDI_PATBLT(CPU *cpu) {                    /* (hdc@12,x@10,y@8,w@6,h@4,rop@0
     b_ret(cpu, 14);
 }
 
-void USER_FILLRECT(CPU *cpu) {                 /* (hdc@6, lpRect@2/4, hbr@0) */
+void USER_FILLRECT(CPU *cpu) {
+    gdi_note("USER_FILLRECT");                 /* (hdc@6, lpRect@2/4, hbr@0) */
     uint16_t g = b_a16(cpu, 6);
     if (getenv("ODD_TRACE_FILL")) { static int n; if (n++ < 30)
         fprintf(stderr, "[fill] FillRect hdc=%u brush=%u\n", g, b_a16(cpu,0)); }
@@ -1356,7 +1409,8 @@ void USER_FILLRECT(CPU *cpu) {                 /* (hdc@6, lpRect@2/4, hbr@0) */
  * arguments but never writes through its pointer leaves the caller reading its
  * own stack -- that is how SetViewportOrgEx smeared the pet across the screen,
  * so fill these in rather than leave the same trap set. */
-void GDI_GETOBJECT(CPU *cpu) {             /* (hgdiobj@6, cb@4, lpv@0/2) */
+void GDI_GETOBJECT(CPU *cpu) {
+    gdi_note("GDI_GETOBJECT");             /* (hgdiobj@6, cb@4, lpv@0/2) */
     HGDIOBJ o = get_hgdi(b_a16(cpu, 6));
     int cb = (int16_t)b_a16(cpu, 4);
     uint16_t off = b_a16(cpu, 0), seg = b_a16(cpu, 2);
@@ -1379,7 +1433,8 @@ void GDI_GETOBJECT(CPU *cpu) {             /* (hgdiobj@6, cb@4, lpv@0/2) */
     b_ret(cpu, 8);
 }
 
-void MMSYSTEM_TIMEGETDEVCAPS(CPU *cpu) {   /* (lpTimeCaps@2/4, cb@0) */
+void MMSYSTEM_TIMEGETDEVCAPS(CPU *cpu) {
+    gdi_note("MMSYSTEM_TIMEGETDEVCAPS");   /* (lpTimeCaps@2/4, cb@0) */
     uint16_t off = b_a16(cpu, 2), seg = b_a16(cpu, 4);
     if (seg) {                              /* TIMECAPS { wPeriodMin, wPeriodMax } */
         mem_write16(cpu, seg, off, 1);
@@ -1390,21 +1445,25 @@ void MMSYSTEM_TIMEGETDEVCAPS(CPU *cpu) {   /* (lpTimeCaps@2/4, cb@0) */
 }
 
 /* ---- window queries (CivNet) ---- */
-void USER_GETPARENT(CPU *cpu) {            /* (hwnd@0) */
+void USER_GETPARENT(CPU *cpu) {
+    gdi_note("USER_GETPARENT");            /* (hwnd@0) */
     HWND p = GetParent(get_hwnd(b_a16(cpu, 0)));
     cpu->ax = p ? put_hwnd(p) : 0;
     b_ret(cpu, 2);
 }
-void USER_ISWINDOW(CPU *cpu) {             /* (hwnd@0) */
+void USER_ISWINDOW(CPU *cpu) {
+    gdi_note("USER_ISWINDOW");             /* (hwnd@0) */
     HWND h = get_hwnd(b_a16(cpu, 0));
     cpu->ax = h && IsWindow(h);
     b_ret(cpu, 2);
 }
-void USER_ISCHILD(CPU *cpu) {              /* (hwndParent@2, hwnd@0) */
+void USER_ISCHILD(CPU *cpu) {
+    gdi_note("USER_ISCHILD");              /* (hwndParent@2, hwnd@0) */
     cpu->ax = (uint16_t)IsChild(get_hwnd(b_a16(cpu, 2)), get_hwnd(b_a16(cpu, 0)));
     b_ret(cpu, 4);
 }
-void USER_VALIDATERECT(CPU *cpu) {         /* (hwnd@4, lpRect@0/2) */
+void USER_VALIDATERECT(CPU *cpu) {
+    gdi_note("USER_VALIDATERECT");         /* (hwnd@4, lpRect@0/2) */
     uint16_t off = b_a16(cpu, 0), seg = b_a16(cpu, 2);
     HWND h = get_hwnd(b_a16(cpu, 4));
     if (seg) {
@@ -1418,6 +1477,7 @@ void USER_VALIDATERECT(CPU *cpu) {         /* (hwnd@4, lpRect@0/2) */
 }
 /* MapWindowPoints(hwndFrom@8, hwndTo@6, lpPoints@2/4, cPoints@0) */
 void USER_MAPWINDOWPOINTS(CPU *cpu) {
+    gdi_note("USER_MAPWINDOWPOINTS");
     HWND from = get_hwnd(b_a16(cpu, 8)), to = get_hwnd(b_a16(cpu, 6));
     uint16_t off = b_a16(cpu, 2), seg = b_a16(cpu, 4), n = b_a16(cpu, 0);
     for (uint16_t i = 0; seg && i < n; i++) {
@@ -1431,9 +1491,11 @@ void USER_MAPWINDOWPOINTS(CPU *cpu) {
 }
 /* GetFreeSystemResources(fuSysResource@0): a percentage. 0 made CivNet warn
  * that "system resources are dangerously low" at every start. */
-void USER_GETFREESYSTEMRESOURCES(CPU *cpu) { cpu->ax = 90; b_ret(cpu, 2); }
+void USER_GETFREESYSTEMRESOURCES(CPU *cpu) {
+    gdi_note("USER_GETFREESYSTEMRESOURCES"); cpu->ax = 90; b_ret(cpu, 2); }
 
-void USER_GETDLGITEMINT(CPU *cpu) {        /* (hwnd@8, id@6, lpXlated@2/4, sgn@0) */
+void USER_GETDLGITEMINT(CPU *cpu) {
+    gdi_note("USER_GETDLGITEMINT");        /* (hwnd@8, id@6, lpXlated@2/4, sgn@0) */
     uint16_t off = b_a16(cpu, 2), seg = b_a16(cpu, 4);
     if (seg) mem_write16(cpu, seg, off, 0); /* not translated */
     cpu->ax = 0;
@@ -1445,7 +1507,9 @@ void USER_GETDLGITEMINT(CPU *cpu) {        /* (hwnd@8, id@6, lpXlated@2/4, sgn@0
  * nothing, so the engine read whatever was on the stack as the cursor position.
  * Report it in the same space as the DC we hand out for GetDC(NULL): the pet
  * overlay window's client area. */
-void USER_GETCURSORPOS(CPU *cpu) {         /* (lpPoint@0/2) */
+void USER_GETCURSORPOS(CPU *cpu) {
+    gdi_note("USER_GETCURSORPOS");         /* (lpPoint@0/2) */
+    host_pump_input();
     uint16_t off = b_a16(cpu, 0), seg = b_a16(cpu, 2);
     POINT p = { 0, 0 };
     /* RECOMP_CURSOR=x,y pins the pointer where the engine thinks it is, so a
@@ -1494,7 +1558,8 @@ void USER_GETCURSORPOS(CPU *cpu) {         /* (lpPoint@0/2) */
     b_ret(cpu, 4);
 }
 
-void GDI_SETVIEWPORTORGEX(CPU *cpu) {      /* (hdc@8, X@6, Y@4, lpPoint@0/2) */
+void GDI_SETVIEWPORTORGEX(CPU *cpu) {
+    gdi_note("GDI_SETVIEWPORTORGEX");      /* (hdc@8, X@6, Y@4, lpPoint@0/2) */
     /* The engine sets the origin on its WinG draw ports and keeps the value it
        gets back so it can restore it. A WinG DC is not in the host handle table,
        so this used to resolve to NULL: the set was dropped and the caller was
@@ -1516,6 +1581,7 @@ void GDI_SETVIEWPORTORGEX(CPU *cpu) {      /* (hdc@8, X@6, Y@4, lpPoint@0/2) */
 }
 
 void USER_GETDC(CPU *cpu) {
+    gdi_note("USER_GETDC");
     uint16_t gw = b_a16(cpu, 0);
     HWND h = get_hwnd(gw);
     /* GetDC(NULL) is the SCREEN dc, not an error -- and it is what the engine
@@ -1591,7 +1657,8 @@ static DlgText *dlgtxt(uint16_t hdlg, uint16_t id, int create) {
     return t;
 }
 
-void USER_SETDLGITEMTEXT(CPU *cpu) {         /* (hDlg@6, nIDDlgItem@4, lpString@0/2) */
+void USER_SETDLGITEMTEXT(CPU *cpu) {
+    gdi_note("USER_SETDLGITEMTEXT");         /* (hDlg@6, nIDDlgItem@4, lpString@0/2) */
     uint16_t hdlg = b_a16(cpu, 6), id = b_a16(cpu, 4);
     uint16_t soff = b_a16(cpu, 0), sseg = b_a16(cpu, 2);
     char buf[128] = "";
@@ -1604,7 +1671,8 @@ void USER_SETDLGITEMTEXT(CPU *cpu) {         /* (hDlg@6, nIDDlgItem@4, lpString@
     b_ret(cpu, 8);
 }
 
-void USER_GETDLGITEMTEXT(CPU *cpu) {         /* (hDlg@8, nID@6, lpString@2/4, nMax@0) */
+void USER_GETDLGITEMTEXT(CPU *cpu) {
+    gdi_note("USER_GETDLGITEMTEXT");         /* (hDlg@8, nID@6, lpString@2/4, nMax@0) */
     uint16_t hdlg = b_a16(cpu, 8), id = b_a16(cpu, 6);
     uint16_t soff = b_a16(cpu, 2), sseg = b_a16(cpu, 4);
     uint16_t nmax = b_a16(cpu, 0);
@@ -1624,7 +1692,8 @@ void USER_GETDLGITEMTEXT(CPU *cpu) {         /* (hDlg@8, nID@6, lpString@2/4, nM
     b_ret(cpu, 10);
 }
 
-void USER_GETDLGITEM(CPU *cpu) {             /* (hDlg@2, nIDDlgItem@0) */
+void USER_GETDLGITEM(CPU *cpu) {
+    gdi_note("USER_GETDLGITEM");             /* (hDlg@2, nIDDlgItem@0) */
     /* No real control window, but returning 0 makes callers treat the item as
      * missing and bail. Hand back a stable non-zero pseudo-handle per id. */
     uint16_t hdlg = b_a16(cpu, 2), id = b_a16(cpu, 0);
@@ -1634,6 +1703,7 @@ void USER_GETDLGITEM(CPU *cpu) {             /* (hDlg@2, nIDDlgItem@0) */
 }
 
 void USER_ENDDIALOG(CPU *cpu) {
+    gdi_note("USER_ENDDIALOG");
     HWND h        = get_hwnd(b_a16(cpu, 2));   /* hDlg@2 */
     uint16_t code = b_a16(cpu, 0);             /* nResult@0 */
     for (int i = g_dlg_depth - 1; i >= 0; i--) {
@@ -1840,10 +1910,13 @@ static void create_dialog_common(CPU *cpu, int purge, uint32_t param) {
     b_ret(cpu, purge);
 }
 
-void USER_CREATEDIALOG(CPU *cpu)      { create_dialog_common(cpu, 12, 0); }
-void USER_CREATEDIALOGPARAM(CPU *cpu) { create_dialog_common(cpu, 16, b_a32(cpu, 0)); }
+void USER_CREATEDIALOG(CPU *cpu)      {
+    gdi_note("USER_CREATEDIALOG"); create_dialog_common(cpu, 12, 0); }
+void USER_CREATEDIALOGPARAM(CPU *cpu) {
+    gdi_note("USER_CREATEDIALOGPARAM"); create_dialog_common(cpu, 16, b_a32(cpu, 0)); }
 
 void USER_DIALOGBOXPARAM(CPU *cpu) {
+    gdi_note("USER_DIALOGBOXPARAM");
     uint16_t tmpl  = b_a16(cpu, 10);           /* lpTemplateName@10/11 (an id) */
     if (getenv("ODD_DLG_ARGS")) fprintf(stderr, "[dlgargs] w0=%04X w2=%04X w4=%04X w6=%04X w8=%04X w10=%04X w12=%04X w14=%04X w16=%04X\n",
         b_a16(cpu,0),b_a16(cpu,2),b_a16(cpu,4),b_a16(cpu,6),b_a16(cpu,8),b_a16(cpu,10),b_a16(cpu,12),b_a16(cpu,14),b_a16(cpu,16));
@@ -1999,6 +2072,7 @@ void USER_DIALOGBOXPARAM(CPU *cpu) {
 }
 
 void USER_POSTMESSAGE(CPU *cpu) {
+    gdi_note("USER_POSTMESSAGE");
     HWND h        = get_hwnd(b_a16(cpu, 8));   /* hWnd@8 */
     uint16_t msg  = b_a16(cpu, 6);             /* uMsg@6 */
     uint16_t wp   = b_a16(cpu, 4);             /* wParam@4 */
@@ -2020,6 +2094,7 @@ void USER_POSTMESSAGE(CPU *cpu) {
 }
 
 void USER_SETTIMER(CPU *cpu) {
+    gdi_note("USER_SETTIMER");
     HWND h        = get_hwnd(b_a16(cpu, 8));   /* hWnd@8 */
     uint16_t id   = b_a16(cpu, 6);             /* nIDEvent@6 */
     uint16_t ms   = b_a16(cpu, 4);             /* uElapse@4 */
@@ -2043,6 +2118,7 @@ void USER_SETTIMER(CPU *cpu) {
 }
 
 void USER_KILLTIMER(CPU *cpu) {
+    gdi_note("USER_KILLTIMER");
     HWND h      = get_hwnd(b_a16(cpu, 2));     /* hWnd@2 */
     uint16_t id = b_a16(cpu, 0);               /* nIDEvent@0 */
     if (h) KillTimer(h, id);
@@ -2053,6 +2129,7 @@ void USER_KILLTIMER(CPU *cpu) {
 }
 
 void USER_INVALIDATERECT(CPU *cpu) {
+    gdi_note("USER_INVALIDATERECT");
     HWND h = get_hwnd(b_a16(cpu, 6));                    /* hWnd@6 */
     uint16_t roff = b_a16(cpu, 2), rseg = b_a16(cpu, 4); /* lpRect@2/4 */
     BOOL erase = (BOOL)(int16_t)b_a16(cpu, 0);           /* bErase@0 */
@@ -2072,6 +2149,7 @@ void USER_INVALIDATERECT(CPU *cpu) {
  * see no time passing, so nothing animated. Shares USER_GETTICKCOUNT's clock
  * so the engine's two time sources cannot disagree. */
 void MMSYSTEM_TIMEGETTIME(CPU *cpu) {
+    gdi_note("MMSYSTEM_TIMEGETTIME");
     extern uint32_t recomp_tick_ms(void);
     uint32_t t = recomp_tick_ms();
     cpu->ax = (uint16_t)t; cpu->dx = (uint16_t)(t >> 16);
@@ -2079,6 +2157,7 @@ void MMSYSTEM_TIMEGETTIME(CPU *cpu) {
 }
 
 void USER_BEGINPAINT(CPU *cpu) {
+    gdi_note("USER_BEGINPAINT");
     HWND h = get_hwnd(b_a16(cpu, 4));                    /* hWnd@4 */
     uint16_t poff = b_a16(cpu, 0), pseg = b_a16(cpu, 2); /* lpPaint@0/2 */
     PAINTSTRUCT ps;
@@ -2102,6 +2181,7 @@ void USER_BEGINPAINT(CPU *cpu) {
 }
 
 void USER_ENDPAINT(CPU *cpu) {
+    gdi_note("USER_ENDPAINT");
     HWND h = get_hwnd(b_a16(cpu, 4));
     uint16_t poff = b_a16(cpu, 0), pseg = b_a16(cpu, 2);
     PAINTSTRUCT ps;
@@ -2121,6 +2201,7 @@ void USER_ENDPAINT(CPU *cpu) {
 }
 
 void USER_RELEASEDC(CPU *cpu) {
+    gdi_note("USER_RELEASEDC");
     uint16_t gdc = b_a16(cpu, 0);   /* HWND@2, HDC@0 */
     HWND h = get_hwnd(b_a16(cpu, 2));
     HDC dc = get_hdc(gdc);
@@ -2147,6 +2228,7 @@ static void write_msg(CPU *cpu, uint16_t mseg, uint16_t moff, const MSG *m) {
 }
 
 void USER_GETMESSAGE(CPU *cpu) {
+    gdi_note("USER_GETMESSAGE");
     /* GetMessage(LPMSG@2/4, HWND@.., UINT, UINT) -> BOOL. Pump real messages. */
     uint16_t moff = b_a16(cpu, 6), mseg = b_a16(cpu, 8);
     HWND filt     = get_hwnd(b_a16(cpu, 4));
@@ -2159,6 +2241,7 @@ void USER_GETMESSAGE(CPU *cpu) {
 }
 
 void USER_PEEKMESSAGE(CPU *cpu) {
+    gdi_note("USER_PEEKMESSAGE");
     /* PeekMessage(lpMsg@8/10, hWnd@6, wMsgFilterMin@4, wMsgFilterMax@2,
      * wRemoveMsg@0). Both filters were being dropped -- every call passed
      * (NULL, 0, 0) and so returned whatever was at the head of the queue.
@@ -2186,6 +2269,7 @@ void USER_PEEKMESSAGE(CPU *cpu) {
 /* TranslateMessage(lpMsg@0/2): key-downs become WM_CHAR, for typing a
  * colony name or a file name. */
 void USER_TRANSLATEMESSAGE(CPU *cpu) {
+    gdi_note("USER_TRANSLATEMESSAGE");
     uint16_t mo = b_a16(cpu, 0), ms = b_a16(cpu, 2);
     MSG m = { 0 };
     m.hwnd    = get_hwnd(mem_read16(cpu, ms, mo));
@@ -2198,6 +2282,7 @@ void USER_TRANSLATEMESSAGE(CPU *cpu) {
 }
 
 void USER_DISPATCHMESSAGE(CPU *cpu) {
+    gdi_note("USER_DISPATCHMESSAGE");
     /* lpMsg far ptr @0/2: re-read and dispatch via real Win32 -> host_wndproc. */
     uint16_t moff = b_a16(cpu, 0), mseg = b_a16(cpu, 2);
     MSG m; memset(&m, 0, sizeof m);
@@ -2226,6 +2311,7 @@ static void b_asciiz(CPU *cpu, uint16_t seg, uint16_t off, char *out, int max) {
  * BITMAPINFOHEADER, color table, then bits (no BITMAPFILEHEADER). Hand it to
  * GDI32 as a real HBITMAP so the engine's SelectObject/BitBlt path works. */
 void USER_LOADBITMAP(CPU *cpu) {
+    gdi_note("USER_LOADBITMAP");
     uint16_t noff = b_a16(cpu, 0), nseg = b_a16(cpu, 2), hinst = b_a16(cpu, 4);
 
     /* MAKEINTRESOURCE: a far pointer with a zero segment is an integer id. */
@@ -2306,6 +2392,7 @@ static void b_rect_write(CPU *cpu, uint16_t seg, uint16_t off, const RECT *r) {
    is a host window (a dialog control, the desktop): only the standard WM_*
    range means the same thing on both sides, so only that is passed on. */
 void USER_SENDMESSAGE(CPU *cpu) {
+    gdi_note("USER_SENDMESSAGE");
     uint16_t g = b_a16(cpu, 8);
     UINT msg = b_a16(cpu, 6);
     uint16_t wp = b_a16(cpu, 4);
@@ -2325,6 +2412,7 @@ void USER_SENDMESSAGE(CPU *cpu) {
 
 /* CallWindowProc(lpPrevWndFunc@10/12, hwnd@8, msg@6, wParam@4, lParam@0/2) */
 void USER_CALLWINDOWPROC(CPU *cpu) {
+    gdi_note("USER_CALLWINDOWPROC");
     uint16_t po = b_a16(cpu, 10), ps = b_a16(cpu, 12), g = b_a16(cpu, 8);
     UINT msg = b_a16(cpu, 6); uint16_t wp = b_a16(cpu, 4); uint32_t lp = b_a32(cpu, 0);
     b_ret(cpu, 14);
@@ -2341,7 +2429,8 @@ void USER_CALLWINDOWPROC(CPU *cpu) {
 #define WEXTRA 64
 static uint8_t g_wextra[MAXH][WEXTRA];
 
-void USER_GETWINDOWLONG(CPU *cpu) {         /* (hwnd@2, nIndex@0) */
+void USER_GETWINDOWLONG(CPU *cpu) {
+    gdi_note("USER_GETWINDOWLONG");         /* (hwnd@2, nIndex@0) */
     uint16_t g = b_a16(cpu, 2); int idx = (int16_t)b_a16(cpu, 0);
     HWND h = get_hwnd(g);
     uint32_t v = 0;
@@ -2355,7 +2444,8 @@ void USER_GETWINDOWLONG(CPU *cpu) {         /* (hwnd@2, nIndex@0) */
     b_ret(cpu, 4);
 }
 
-void USER_SETWINDOWLONG(CPU *cpu) {         /* (hwnd@6, nIndex@4, dwNewLong@0) */
+void USER_SETWINDOWLONG(CPU *cpu) {
+    gdi_note("USER_SETWINDOWLONG");         /* (hwnd@6, nIndex@4, dwNewLong@0) */
     uint16_t g = b_a16(cpu, 6); int idx = (int16_t)b_a16(cpu, 4);
     uint32_t nv = b_a32(cpu, 0), old = 0;
     HWND h = get_hwnd(g);
@@ -2371,7 +2461,8 @@ void USER_SETWINDOWLONG(CPU *cpu) {         /* (hwnd@6, nIndex@4, dwNewLong@0) *
     b_ret(cpu, 8);
 }
 
-void USER_GETWINDOWWORD(CPU *cpu) {         /* (hwnd@2, nIndex@0) */
+void USER_GETWINDOWWORD(CPU *cpu) {
+    gdi_note("USER_GETWINDOWWORD");         /* (hwnd@2, nIndex@0) */
     uint16_t g = b_a16(cpu, 2); int idx = (int16_t)b_a16(cpu, 0);
     HWND h = get_hwnd(g);
     uint16_t v = 0;
@@ -2383,7 +2474,8 @@ void USER_GETWINDOWWORD(CPU *cpu) {         /* (hwnd@2, nIndex@0) */
     b_ret(cpu, 4);
 }
 
-void USER_SETWINDOWWORD(CPU *cpu) {         /* (hwnd@4, nIndex@2, wNewWord@0) */
+void USER_SETWINDOWWORD(CPU *cpu) {
+    gdi_note("USER_SETWINDOWWORD");         /* (hwnd@4, nIndex@2, wNewWord@0) */
     uint16_t g = b_a16(cpu, 4); int idx = (int16_t)b_a16(cpu, 2);
     uint16_t nv = b_a16(cpu, 0), old = 0;
     if (idx >= 0 && idx + 2 <= WEXTRA && g < MAXH) {
@@ -2398,6 +2490,7 @@ void USER_SETWINDOWWORD(CPU *cpu) {         /* (hwnd@4, nIndex@2, wNewWord@0) */
  * extra bytes, found from GCW_CBWNDEXTRA; answered 0, it read GWL_WNDPROC
  * instead, called itself, and recursed until the host stack ran out. */
 void USER_GETCLASSWORD(CPU *cpu) {
+    gdi_note("USER_GETCLASSWORD");
     HWND h = get_hwnd(b_a16(cpu, 2));
     int idx = (int16_t)b_a16(cpu, 0);
     char nm[64] = "";
@@ -2411,9 +2504,11 @@ void USER_GETCLASSWORD(CPU *cpu) {
     }
     b_ret(cpu, 4);
 }
-void USER_SETCLASSWORD(CPU *cpu) { cpu->ax = 0; b_ret(cpu, 6); }   /* (hwnd, nIndex, w) */
+void USER_SETCLASSWORD(CPU *cpu) {
+    gdi_note("USER_SETCLASSWORD"); cpu->ax = 0; b_ret(cpu, 6); }   /* (hwnd, nIndex, w) */
 
-void USER_GETCLASSNAME(CPU *cpu) {          /* (hwnd@6, lpClassName@2/4, nMax@0) */
+void USER_GETCLASSNAME(CPU *cpu) {
+    gdi_note("USER_GETCLASSNAME");          /* (hwnd@6, lpClassName@2/4, nMax@0) */
     HWND h = get_hwnd(b_a16(cpu, 6));
     uint16_t bo = b_a16(cpu, 2), bs = b_a16(cpu, 4); int nmax = (int16_t)b_a16(cpu, 0);
     char buf[128] = "";
@@ -2425,7 +2520,8 @@ void USER_GETCLASSNAME(CPU *cpu) {          /* (hwnd@6, lpClassName@2/4, nMax@0)
     b_ret(cpu, 8);
 }
 
-void USER_GETWINDOWTEXT(CPU *cpu) {         /* (hwnd@6, lpString@2/4, nMax@0) */
+void USER_GETWINDOWTEXT(CPU *cpu) {
+    gdi_note("USER_GETWINDOWTEXT");         /* (hwnd@6, lpString@2/4, nMax@0) */
     HWND h = get_hwnd(b_a16(cpu, 6));
     uint16_t bo = b_a16(cpu, 2), bs = b_a16(cpu, 4); int nmax = (int16_t)b_a16(cpu, 0);
     char buf[256] = "";
@@ -2463,6 +2559,7 @@ static int runtime_sized(HWND h) { return h == g_main_hwnd || h == g_screen_hwnd
 
 /* SetWindowPos(hwnd@12, hWndInsertAfter@10, x@8, y@6, cx@4, cy@2, flags@0) */
 void USER_SETWINDOWPOS(CPU *cpu) {
+    gdi_note("USER_SETWINDOWPOS");
     HWND h = get_hwnd(b_a16(cpu, 12));
     HWND after = insert_after(b_a16(cpu, 10));
     int x = (int16_t)b_a16(cpu, 8), y = (int16_t)b_a16(cpu, 6);
@@ -2479,7 +2576,8 @@ void USER_SETWINDOWPOS(CPU *cpu) {
     b_ret(cpu, 14);
 }
 
-void USER_MOVEWINDOW(CPU *cpu) {            /* (hwnd@10, x@8, y@6, w@4, h@2, bRepaint@0) */
+void USER_MOVEWINDOW(CPU *cpu) {
+    gdi_note("USER_MOVEWINDOW");            /* (hwnd@10, x@8, y@6, w@4, h@2, bRepaint@0) */
     HWND h = get_hwnd(b_a16(cpu, 10));
     cpu->ax = 1;
     if (getenv("RECOMP_LOG_WINPOS"))
@@ -2498,24 +2596,34 @@ void USER_MOVEWINDOW(CPU *cpu) {            /* (hwnd@10, x@8, y@6, w@4, h@2, bRe
     b_ret(cpu, 12);
 }
 
-void USER_ISICONIC(CPU *cpu)        { HWND h = get_hwnd(b_a16(cpu, 0)); cpu->ax = (uint16_t)(h && IsIconic(h)); b_ret(cpu, 2); }
-void USER_ISZOOMED(CPU *cpu)        { HWND h = get_hwnd(b_a16(cpu, 0)); cpu->ax = (uint16_t)(h && IsZoomed(h)); b_ret(cpu, 2); }
-void USER_ISWINDOWVISIBLE(CPU *cpu) { HWND h = get_hwnd(b_a16(cpu, 0)); cpu->ax = (uint16_t)(h && IsWindowVisible(h)); b_ret(cpu, 2); }
-void USER_ENABLEWINDOW(CPU *cpu)    { HWND h = get_hwnd(b_a16(cpu, 2)); cpu->ax = (uint16_t)(h ? EnableWindow(h, b_a16(cpu, 0)) : 0); b_ret(cpu, 4); }
-void USER_GETDLGCTRLID(CPU *cpu)    { HWND h = get_hwnd(b_a16(cpu, 0)); cpu->ax = (uint16_t)(h ? GetDlgCtrlID(h) : 0); b_ret(cpu, 2); }
+void USER_ISICONIC(CPU *cpu)        {
+    gdi_note("USER_ISICONIC"); HWND h = get_hwnd(b_a16(cpu, 0)); cpu->ax = (uint16_t)(h && IsIconic(h)); b_ret(cpu, 2); }
+void USER_ISZOOMED(CPU *cpu)        {
+    gdi_note("USER_ISZOOMED"); HWND h = get_hwnd(b_a16(cpu, 0)); cpu->ax = (uint16_t)(h && IsZoomed(h)); b_ret(cpu, 2); }
+void USER_ISWINDOWVISIBLE(CPU *cpu) {
+    gdi_note("USER_ISWINDOWVISIBLE"); HWND h = get_hwnd(b_a16(cpu, 0)); cpu->ax = (uint16_t)(h && IsWindowVisible(h)); b_ret(cpu, 2); }
+void USER_ENABLEWINDOW(CPU *cpu)    {
+    gdi_note("USER_ENABLEWINDOW"); HWND h = get_hwnd(b_a16(cpu, 2)); cpu->ax = (uint16_t)(h ? EnableWindow(h, b_a16(cpu, 0)) : 0); b_ret(cpu, 4); }
+void USER_GETDLGCTRLID(CPU *cpu)    {
+    gdi_note("USER_GETDLGCTRLID"); HWND h = get_hwnd(b_a16(cpu, 0)); cpu->ax = (uint16_t)(h ? GetDlgCtrlID(h) : 0); b_ret(cpu, 2); }
 
 /* Focus and activation are the person's, not the guest's: report, never take. */
-void USER_GETFOCUS(CPU *cpu)          { cpu->ax = hwnd_guest(GetFocus()); b_ret(cpu, 0); }
-void USER_SETFOCUS(CPU *cpu)          { cpu->ax = hwnd_guest(GetFocus()); b_ret(cpu, 2); }
-void USER_SETACTIVEWINDOW(CPU *cpu)   { cpu->ax = hwnd_guest(GetActiveWindow()); b_ret(cpu, 2); }
+void USER_GETFOCUS(CPU *cpu)          {
+    gdi_note("USER_GETFOCUS"); cpu->ax = hwnd_guest(GetFocus()); b_ret(cpu, 0); }
+void USER_SETFOCUS(CPU *cpu)          {
+    gdi_note("USER_SETFOCUS"); cpu->ax = hwnd_guest(GetFocus()); b_ret(cpu, 2); }
+void USER_SETACTIVEWINDOW(CPU *cpu)   {
+    gdi_note("USER_SETACTIVEWINDOW"); cpu->ax = hwnd_guest(GetActiveWindow()); b_ret(cpu, 2); }
 void USER_BRINGWINDOWTOTOP(CPU *cpu)  {
+    gdi_note("USER_BRINGWINDOWTOTOP");
     HWND h = get_hwnd(b_a16(cpu, 0));
     if (h) SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     cpu->ax = 1; b_ret(cpu, 2);
 }
 
 /* The desktop is the real one: games size their full-screen play area from it. */
-void USER_GETDESKTOPWINDOW(CPU *cpu) { cpu->ax = put_hwnd(GetDesktopWindow()); b_ret(cpu, 0); }
+void USER_GETDESKTOPWINDOW(CPU *cpu) {
+    gdi_note("USER_GETDESKTOPWINDOW"); cpu->ax = put_hwnd(GetDesktopWindow()); b_ret(cpu, 0); }
 
 /* The guest's screen is the main (or PF Magic screen) window's client area:
    GetCursorPos measures from there, so every conversion has to as well. */
@@ -2543,7 +2651,8 @@ int w32_client_to_screen(uint16_t g, POINT *p) {
     return 1;
 }
 
-void USER_SCREENTOCLIENT(CPU *cpu) {        /* (hwnd@4, lpPoint@0/2) */
+void USER_SCREENTOCLIENT(CPU *cpu) {
+    gdi_note("USER_SCREENTOCLIENT");        /* (hwnd@4, lpPoint@0/2) */
     HWND h = get_hwnd(b_a16(cpu, 4));
     uint16_t po = b_a16(cpu, 0), ps = b_a16(cpu, 2);
     POINT p = { (int16_t)mem_read16(cpu, ps, po), (int16_t)mem_read16(cpu, ps, (uint16_t)(po + 2)) };
@@ -2557,6 +2666,7 @@ void USER_SCREENTOCLIENT(CPU *cpu) {        /* (hwnd@4, lpPoint@0/2) */
 /* WindowFromPoint(POINT by value: x@0, y@2), in guest screen coordinates.
    Only our own windows are answers; anything else on the desktop is 0. */
 void USER_WINDOWFROMPOINT(CPU *cpu) {
+    gdi_note("USER_WINDOWFROMPOINT");
     POINT o = vscreen_origin();
     POINT p = { (int16_t)b_a16(cpu, 0) + o.x, (int16_t)b_a16(cpu, 2) + o.y };
     HWND h = WindowFromPoint(p);
@@ -2566,14 +2676,16 @@ void USER_WINDOWFROMPOINT(CPU *cpu) {
     b_ret(cpu, 4);
 }
 
-void USER_SETRECT(CPU *cpu) {               /* (lpRect@8/10, l@6, t@4, r@2, b@0) */
+void USER_SETRECT(CPU *cpu) {
+    gdi_note("USER_SETRECT");               /* (lpRect@8/10, l@6, t@4, r@2, b@0) */
     RECT r = { (int16_t)b_a16(cpu, 6), (int16_t)b_a16(cpu, 4), (int16_t)b_a16(cpu, 2), (int16_t)b_a16(cpu, 0) };
     uint16_t ro = b_a16(cpu, 8), rs = b_a16(cpu, 10);
     if (rs) b_rect_write(cpu, rs, ro, &r);
     b_ret(cpu, 12);
 }
 
-void USER_SUBTRACTRECT(CPU *cpu) {          /* (lprcDst@8/10, lprcSrc1@4/6, lprcSrc2@0/2) */
+void USER_SUBTRACTRECT(CPU *cpu) {
+    gdi_note("USER_SUBTRACTRECT");          /* (lprcDst@8/10, lprcSrc1@4/6, lprcSrc2@0/2) */
     RECT a, b, d;
     b_rect_read(cpu, b_a16(cpu, 6), b_a16(cpu, 4), &a);
     b_rect_read(cpu, b_a16(cpu, 2), b_a16(cpu, 0), &b);
@@ -2584,18 +2696,25 @@ void USER_SUBTRACTRECT(CPU *cpu) {          /* (lprcDst@8/10, lprcSrc1@4/6, lprc
 
 /* The cursor is the person's: the guest may hide its own over its windows,
    but it does not get to warp or confine the real one. */
-void USER_SHOWCURSOR(CPU *cpu)   { static int count = 0; count += b_a16(cpu, 0) ? 1 : -1; cpu->ax = (uint16_t)count; b_ret(cpu, 2); }
-void USER_SETCURSORPOS(CPU *cpu) { b_ret(cpu, 4); }
-void USER_CLIPCURSOR(CPU *cpu)   { cpu->ax = 1; b_ret(cpu, 4); }
-void USER_DESTROYICON(CPU *cpu)  { cpu->ax = 1; b_ret(cpu, 2); }
+void USER_SHOWCURSOR(CPU *cpu)   {
+    gdi_note("USER_SHOWCURSOR"); static int count = 0; count += b_a16(cpu, 0) ? 1 : -1; cpu->ax = (uint16_t)count; b_ret(cpu, 2); }
+void USER_SETCURSORPOS(CPU *cpu) {
+    gdi_note("USER_SETCURSORPOS"); b_ret(cpu, 4); }
+void USER_CLIPCURSOR(CPU *cpu)   {
+    gdi_note("USER_CLIPCURSOR"); cpu->ax = 1; b_ret(cpu, 4); }
+void USER_DESTROYICON(CPU *cpu)  {
+    gdi_note("USER_DESTROYICON"); cpu->ax = 1; b_ret(cpu, 2); }
 
 /* No second instance and no foreign windows to find: the recomp is the only
    Win16 program running. EnumWindows therefore enumerates nothing. */
-void USER_FINDWINDOW(CPU *cpu)  { cpu->ax = 0; b_ret(cpu, 8); }
-void USER_ENUMWINDOWS(CPU *cpu) { cpu->ax = 1; b_ret(cpu, 8); }
+void USER_FINDWINDOW(CPU *cpu)  {
+    gdi_note("USER_FINDWINDOW"); cpu->ax = 0; b_ret(cpu, 8); }
+void USER_ENUMWINDOWS(CPU *cpu) {
+    gdi_note("USER_ENUMWINDOWS"); cpu->ax = 1; b_ret(cpu, 8); }
 
 /* SystemParametersInfo(uiAction@8, uiParam@6, pvParam@2/4, fWinIni@0) */
 void USER_SYSTEMPARAMETERSINFO(CPU *cpu) {
+    gdi_note("USER_SYSTEMPARAMETERSINFO");
     UINT act = b_a16(cpu, 8);
     uint16_t po = b_a16(cpu, 2), ps = b_a16(cpu, 4);
     cpu->ax = 0;
@@ -2610,7 +2729,8 @@ void USER_SYSTEMPARAMETERSINFO(CPU *cpu) {
     b_ret(cpu, 10);
 }
 
-void USER_REDRAWWINDOW(CPU *cpu) {          /* (hwnd@8, lprcUpdate@4/6, hrgnUpdate@2, flags@0) */
+void USER_REDRAWWINDOW(CPU *cpu) {
+    gdi_note("USER_REDRAWWINDOW");          /* (hwnd@8, lprcUpdate@4/6, hrgnUpdate@2, flags@0) */
     HWND h = get_hwnd(b_a16(cpu, 8));
     if (h) InvalidateRect(h, NULL, FALSE);
     cpu->ax = 1;
@@ -2620,6 +2740,7 @@ void USER_REDRAWWINDOW(CPU *cpu) {          /* (hwnd@8, lprcUpdate@4/6, hrgnUpda
 /* GetWindowPlacement(hwnd@4, lpwndpl@0/2). Win16 WINDOWPLACEMENT is all
    16-bit: length, flags, showCmd, ptMin, ptMax, rcNormal = 22 bytes. */
 void USER_GETWINDOWPLACEMENT(CPU *cpu) {
+    gdi_note("USER_GETWINDOWPLACEMENT");
     HWND h = get_hwnd(b_a16(cpu, 4));
     uint16_t o = b_a16(cpu, 0), s = b_a16(cpu, 2);
     WINDOWPLACEMENT wp = { sizeof wp };
@@ -2640,6 +2761,7 @@ void USER_GETWINDOWPLACEMENT(CPU *cpu) {
    deepest on the stack -- so the rest sit exactly where CreateWindow reads
    them. Run it, then drop the extra DWORD. */
 void USER_CREATEWINDOWEX(CPU *cpu) {
+    gdi_note("USER_CREATEWINDOWEX");
     USER_CREATEWINDOW(cpu);
     cpu->sp = (uint16_t)(cpu->sp + 4);
 }
@@ -2689,7 +2811,8 @@ static int menu_build(HMENU m, const uint8_t *p, int n) {
     return i;
 }
 
-void USER_LOADMENU(CPU *cpu) {                  /* (hinst@4, lpName@0/2: an id when its segment is 0) */
+void USER_LOADMENU(CPU *cpu) {
+    gdi_note("USER_LOADMENU");                  /* (hinst@4, lpName@0/2: an id when its segment is 0) */
     uint16_t hinst = b_a16(cpu, 4), noff = b_a16(cpu, 0), nseg = b_a16(cpu, 2);
     char name[64] = "";
     if (nseg) b_asciiz(cpu, nseg, noff, name, sizeof name);
@@ -2702,14 +2825,19 @@ void USER_LOADMENU(CPU *cpu) {                  /* (hinst@4, lpName@0/2: an id w
     cpu->ax = put_hmenu(m);
     b_ret(cpu, 6);
 }
-void USER_CREATEPOPUPMENU(CPU *cpu) { cpu->ax = put_hmenu(CreatePopupMenu()); b_ret(cpu, 0); }
-void USER_CREATEMENU(CPU *cpu)      { cpu->ax = put_hmenu(CreateMenu()); b_ret(cpu, 0); }
+void USER_CREATEPOPUPMENU(CPU *cpu) {
+    gdi_note("USER_CREATEPOPUPMENU"); cpu->ax = put_hmenu(CreatePopupMenu()); b_ret(cpu, 0); }
+void USER_CREATEMENU(CPU *cpu)      {
+    gdi_note("USER_CREATEMENU"); cpu->ax = put_hmenu(CreateMenu()); b_ret(cpu, 0); }
 /* A handle the runtime never made (no real menu behind it) keeps the answers
    the old bookkeeping-only shims gave, which Dogz was built against: calls
    succeed and GetSubMenu is never 0. */
-void USER_DESTROYMENU(CPU *cpu)     { HMENU m = get_hmenu(b_a16(cpu, 0)); cpu->ax = (uint16_t)(m ? DestroyMenu(m) : 1); b_ret(cpu, 2); }
-void USER_GETMENU(CPU *cpu)         { HWND h = get_hwnd(b_a16(cpu, 0)); cpu->ax = h ? put_hmenu(GetMenu(h)) : 0; b_ret(cpu, 2); }
-void USER_SETMENU(CPU *cpu) {                   /* (hwnd@2, hmenu@0) */
+void USER_DESTROYMENU(CPU *cpu)     {
+    gdi_note("USER_DESTROYMENU"); HMENU m = get_hmenu(b_a16(cpu, 0)); cpu->ax = (uint16_t)(m ? DestroyMenu(m) : 1); b_ret(cpu, 2); }
+void USER_GETMENU(CPU *cpu)         {
+    gdi_note("USER_GETMENU"); HWND h = get_hwnd(b_a16(cpu, 0)); cpu->ax = h ? put_hmenu(GetMenu(h)) : 0; b_ret(cpu, 2); }
+void USER_SETMENU(CPU *cpu) {
+    gdi_note("USER_SETMENU");                   /* (hwnd@2, hmenu@0) */
     HWND h = get_hwnd(b_a16(cpu, 2));
     RECT c = { 0 };
     if (h) GetClientRect(h, &c);
@@ -2725,13 +2853,16 @@ void USER_SETMENU(CPU *cpu) {                   /* (hwnd@2, hmenu@0) */
     }
     b_ret(cpu, 4);
 }
-void USER_DRAWMENUBAR(CPU *cpu)     { HWND h = get_hwnd(b_a16(cpu, 0)); if (h) DrawMenuBar(h); b_ret(cpu, 2); }
-void USER_GETSUBMENU(CPU *cpu) {                /* (hmenu@2, pos@0) */
+void USER_DRAWMENUBAR(CPU *cpu)     {
+    gdi_note("USER_DRAWMENUBAR"); HWND h = get_hwnd(b_a16(cpu, 0)); if (h) DrawMenuBar(h); b_ret(cpu, 2); }
+void USER_GETSUBMENU(CPU *cpu) {
+    gdi_note("USER_GETSUBMENU");                /* (hmenu@2, pos@0) */
     HMENU m = get_hmenu(b_a16(cpu, 2));
     cpu->ax = m ? put_hmenu(GetSubMenu(m, (int16_t)b_a16(cpu, 0))) : put_hmenu(CreatePopupMenu());
     b_ret(cpu, 4);
 }
-void USER_ENABLEMENUITEM(CPU *cpu) {            /* (hmenu@4, id@2, flags@0) -> previous state */
+void USER_ENABLEMENUITEM(CPU *cpu) {
+    gdi_note("USER_ENABLEMENUITEM");            /* (hmenu@4, id@2, flags@0) -> previous state */
     HMENU m = get_hmenu(b_a16(cpu, 4));
     cpu->ax = m ? (uint16_t)EnableMenuItem(m, b_a16(cpu, 2), b_a16(cpu, 0)) : 0;
     b_ret(cpu, 6);
@@ -2746,21 +2877,24 @@ static LPCSTR menu_text(CPU *cpu, uint16_t fl, uint16_t off, uint16_t seg, char 
     b_asciiz(cpu, seg, off, buf, max);
     return buf;
 }
-void USER_APPENDMENU(CPU *cpu) {                /* (hmenu@8, flags@6, id@4, lpNew@0/2) */
+void USER_APPENDMENU(CPU *cpu) {
+    gdi_note("USER_APPENDMENU");                /* (hmenu@8, flags@6, id@4, lpNew@0/2) */
     char t[256]; uint16_t fl = b_a16(cpu, 6);
     HMENU m = get_hmenu(b_a16(cpu, 8));
     cpu->ax = (uint16_t)(!m || AppendMenuA(m, fl, menu_item(fl, b_a16(cpu, 4)),
                                           menu_text(cpu, fl, b_a16(cpu, 0), b_a16(cpu, 2), t, sizeof t)));
     b_ret(cpu, 10);
 }
-void USER_INSERTMENU(CPU *cpu) {                /* (hmenu@10, pos@8, flags@6, id@4, lpNew@0/2) */
+void USER_INSERTMENU(CPU *cpu) {
+    gdi_note("USER_INSERTMENU");                /* (hmenu@10, pos@8, flags@6, id@4, lpNew@0/2) */
     char t[256]; uint16_t fl = b_a16(cpu, 6);
     HMENU m = get_hmenu(b_a16(cpu, 10));
     cpu->ax = (uint16_t)(!m || InsertMenuA(m, b_a16(cpu, 8), fl, menu_item(fl, b_a16(cpu, 4)),
                                           menu_text(cpu, fl, b_a16(cpu, 0), b_a16(cpu, 2), t, sizeof t)));
     b_ret(cpu, 12);
 }
-void USER_MODIFYMENU(CPU *cpu) {                /* (hmenu@10, pos@8, flags@6, id@4, lpNew@0/2) */
+void USER_MODIFYMENU(CPU *cpu) {
+    gdi_note("USER_MODIFYMENU");                /* (hmenu@10, pos@8, flags@6, id@4, lpNew@0/2) */
     char t[256]; uint16_t fl = b_a16(cpu, 6);
     HMENU m = get_hmenu(b_a16(cpu, 10));
     cpu->ax = (uint16_t)(!m || ModifyMenuA(m, b_a16(cpu, 8), fl, menu_item(fl, b_a16(cpu, 4)),
@@ -2769,17 +2903,24 @@ void USER_MODIFYMENU(CPU *cpu) {                /* (hmenu@10, pos@8, flags@6, id
 }
 
 /* ---- scroll bars: none exist, so each is permanently at 0 of 0..0 ---- */
-void USER_GETSCROLLPOS(CPU *cpu)    { cpu->ax = 0; b_ret(cpu, 4); }
-void USER_SETSCROLLPOS(CPU *cpu)    { cpu->ax = 0; b_ret(cpu, 8); }
-void USER_SETSCROLLRANGE(CPU *cpu)  { b_ret(cpu, 10); }
-void USER_ENABLESCROLLBAR(CPU *cpu) { cpu->ax = 1; b_ret(cpu, 6); }
+void USER_GETSCROLLPOS(CPU *cpu)    {
+    gdi_note("USER_GETSCROLLPOS"); cpu->ax = 0; b_ret(cpu, 4); }
+void USER_SETSCROLLPOS(CPU *cpu)    {
+    gdi_note("USER_SETSCROLLPOS"); cpu->ax = 0; b_ret(cpu, 8); }
+void USER_SETSCROLLRANGE(CPU *cpu)  {
+    gdi_note("USER_SETSCROLLRANGE"); b_ret(cpu, 10); }
+void USER_ENABLESCROLLBAR(CPU *cpu) {
+    gdi_note("USER_ENABLESCROLLBAR"); cpu->ax = 1; b_ret(cpu, 6); }
 
-void USER_UNREGISTERCLASS(CPU *cpu) { cpu->ax = 1; b_ret(cpu, 6); }
-void USER_WINHELP(CPU *cpu)         { cpu->ax = 1; b_ret(cpu, 12); }  /* no help viewer */
+void USER_UNREGISTERCLASS(CPU *cpu) {
+    gdi_note("USER_UNREGISTERCLASS"); cpu->ax = 1; b_ret(cpu, 6); }
+void USER_WINHELP(CPU *cpu)         {
+    gdi_note("USER_WINHELP"); cpu->ax = 1; b_ret(cpu, 12); }  /* no help viewer */
 
 /* ---- dialogs. Controls are not materialised (see dlg_build); their state
    lives in the same store as their text, so it round-trips. */
-void USER_ISDIALOGMESSAGE(CPU *cpu) { cpu->ax = 0; b_ret(cpu, 6); }  /* not a dialog message */
+void USER_ISDIALOGMESSAGE(CPU *cpu) {
+    gdi_note("USER_ISDIALOGMESSAGE"); cpu->ax = 0; b_ret(cpu, 6); }  /* not a dialog message */
 
 /* The real check box or radio button dlg_build made for (hdlg, id), if any.
    Anything else at that id (a game's own control class, a push button)
@@ -2803,16 +2944,19 @@ static void dlg_check_set(uint16_t hdlg, uint16_t id, int state) {
     HWND c = dlg_check_ctl(hdlg, id);
     if (c) SendMessageA(c, BM_SETCHECK, state ? BST_CHECKED : BST_UNCHECKED, 0);
 }
-void USER_CHECKDLGBUTTON(CPU *cpu) {        /* (hDlg@4, nIDButton@2, uCheck@0) */
+void USER_CHECKDLGBUTTON(CPU *cpu) {
+    gdi_note("USER_CHECKDLGBUTTON");        /* (hDlg@4, nIDButton@2, uCheck@0) */
     dlg_check_set(b_a16(cpu, 4), b_a16(cpu, 2), b_a16(cpu, 0) ? 1 : 0);
     b_ret(cpu, 6);
 }
-void USER_CHECKRADIOBUTTON(CPU *cpu) {      /* (hDlg@6, first@4, last@2, check@0) */
+void USER_CHECKRADIOBUTTON(CPU *cpu) {
+    gdi_note("USER_CHECKRADIOBUTTON");      /* (hDlg@6, first@4, last@2, check@0) */
     uint16_t d = b_a16(cpu, 6), first = b_a16(cpu, 4), last = b_a16(cpu, 2), on = b_a16(cpu, 0);
     for (uint16_t id = first; id <= last && id >= first; id++) dlg_check_set(d, id, id == on);
     b_ret(cpu, 8);
 }
-void USER_ISDLGBUTTONCHECKED(CPU *cpu) {    /* (hDlg@2, nIDButton@0) */
+void USER_ISDLGBUTTONCHECKED(CPU *cpu) {
+    gdi_note("USER_ISDLGBUTTONCHECKED");    /* (hDlg@2, nIDButton@0) */
     DlgText *t = dlgtxt(b_a16(cpu, 2), b_a16(cpu, 0), 0);
     cpu->ax = (uint16_t)(t && t->text[0] == '1');
     /* A real control answers for itself: the person may have clicked it. */
@@ -2820,7 +2964,8 @@ void USER_ISDLGBUTTONCHECKED(CPU *cpu) {    /* (hDlg@2, nIDButton@0) */
     if (c) cpu->ax = (uint16_t)(SendMessageA(c, BM_GETCHECK, 0, 0) == BST_CHECKED);
     b_ret(cpu, 4);
 }
-void USER_SETDLGITEMINT(CPU *cpu) {         /* (hDlg@6, nID@4, uValue@2, bSigned@0) */
+void USER_SETDLGITEMINT(CPU *cpu) {
+    gdi_note("USER_SETDLGITEMINT");         /* (hDlg@6, nID@4, uValue@2, bSigned@0) */
     DlgText *t = dlgtxt(b_a16(cpu, 6), b_a16(cpu, 4), 1);
     if (t) snprintf(t->text, sizeof t->text, b_a16(cpu, 0) ? "%d" : "%u",
                     b_a16(cpu, 0) ? (int)(int16_t)b_a16(cpu, 2) : (int)b_a16(cpu, 2));
@@ -2828,12 +2973,14 @@ void USER_SETDLGITEMINT(CPU *cpu) {         /* (hDlg@6, nID@4, uValue@2, bSigned
 }
 /* SendDlgItemMessage(hDlg@10, nID@8, msg@6, wParam@4, lParam@0/2): no control
    to receive it. 0 is "nothing selected / no text", the state of a new one. */
-void USER_SENDDLGITEMMESSAGE(CPU *cpu) { cpu->ax = 0; cpu->dx = 0; b_ret(cpu, 12); }
+void USER_SENDDLGITEMMESSAGE(CPU *cpu) {
+    gdi_note("USER_SENDDLGITEMMESSAGE"); cpu->ax = 0; cpu->dx = 0; b_ret(cpu, 12); }
 
 /* DialogBox(hInst, lpTemplate, hWndParent, lpDialogFunc) is DialogBoxParam
    without the trailing lParam. Slide the return frame down two words and put a
    0 lParam where it was, and the stack is exactly DialogBoxParam's. */
 void USER_DIALOGBOX(CPU *cpu) {
+    gdi_note("USER_DIALOGBOX");
     uint16_t ip = mem_read16(cpu, cpu->ss, cpu->sp);
     uint16_t cs = mem_read16(cpu, cpu->ss, (uint16_t)(cpu->sp + 2));
     cpu->sp = (uint16_t)(cpu->sp - 4);
@@ -2845,7 +2992,8 @@ void USER_DIALOGBOX(CPU *cpu) {
 }
 
 /* ---- GDI ---- */
-void GDI_GETBKMODE(CPU *cpu) {              /* (hdc@0) */
+void GDI_GETBKMODE(CPU *cpu) {
+    gdi_note("GDI_GETBKMODE");              /* (hdc@0) */
     uint16_t g = b_a16(cpu, 0);
     HDC dc = wing_is_dc(g) ? wing_state_dc(cpu, g) : get_hdc(g);
     cpu->ax = (uint16_t)(dc ? GetBkMode(dc) : OPAQUE);
@@ -2855,6 +3003,7 @@ void GDI_GETBKMODE(CPU *cpu) {              /* (hdc@0) */
 /* CreateFont(h@28, w@26, esc@24, orient@22, weight@20, italic@18, underline@16,
    strikeout@14, charset@12, outprec@10, clipprec@8, quality@6, pitch@4, face@0/2) */
 void GDI_CREATEFONT(CPU *cpu) {
+    gdi_note("GDI_CREATEFONT");
     char face[LF_FACESIZE] = "";
     uint16_t fo = b_a16(cpu, 0), fs = b_a16(cpu, 2);
     if (fs) b_asciiz(cpu, fs, fo, face, sizeof face);
@@ -2870,6 +3019,7 @@ void GDI_CREATEFONT(CPU *cpu) {
 /* GetTextMetrics(hdc@4, lptm@0/2). Win16 TEXTMETRIC: eight ints, nine bytes,
    three ints -- 31 bytes. */
 void GDI_GETTEXTMETRICS(CPU *cpu) {
+    gdi_note("GDI_GETTEXTMETRICS");
     uint16_t g = b_a16(cpu, 4), o = b_a16(cpu, 0), s = b_a16(cpu, 2);
     HDC dc = wing_is_dc(g) ? wing_state_dc(cpu, g) : get_hdc(g);
     TEXTMETRICA tm; memset(&tm, 0, sizeof tm);
@@ -2899,19 +3049,23 @@ static uint32_t move_to(uint16_t g, int x, int y) {
     if (g < MAXH) { old = g_curpos[g]; g_curpos[g].x = x; g_curpos[g].y = y; }
     return ((uint32_t)(uint16_t)old.y << 16) | (uint16_t)old.x;
 }
-void GDI_MOVETO(CPU *cpu) {                 /* (hdc@4, x@2, y@0) -> DWORD old (y:x) */
+void GDI_MOVETO(CPU *cpu) {
+    gdi_note("GDI_MOVETO");                 /* (hdc@4, x@2, y@0) -> DWORD old (y:x) */
     uint32_t r = move_to(b_a16(cpu, 4), (int16_t)b_a16(cpu, 2), (int16_t)b_a16(cpu, 0));
     cpu->ax = (uint16_t)r; cpu->dx = (uint16_t)(r >> 16);
     b_ret(cpu, 6);
 }
-void GDI_MOVETOEX(CPU *cpu) {               /* (hdc@8, x@6, y@4, lpPoint@0/2) */
+void GDI_MOVETOEX(CPU *cpu) {
+    gdi_note("GDI_MOVETOEX");               /* (hdc@8, x@6, y@4, lpPoint@0/2) */
     uint32_t r = move_to(b_a16(cpu, 8), (int16_t)b_a16(cpu, 6), (int16_t)b_a16(cpu, 4));
     uint16_t o = b_a16(cpu, 0), s = b_a16(cpu, 2);
     if (s) { mem_write16(cpu, s, o, (uint16_t)r); mem_write16(cpu, s, (uint16_t)(o + 2), (uint16_t)(r >> 16)); }
     cpu->ax = 1;
     b_ret(cpu, 10);
 }
-void GDI_LINETO(CPU *cpu) {                 /* (hdc@4, x@2, y@0) */
+void GDI_LINETO(CPU *cpu) {
+    gdi_note("GDI_LINETO");                 /* (hdc@4, x@2, y@0) */
+    g_shape_line++;
     uint16_t g = b_a16(cpu, 4);
     int x = (int16_t)b_a16(cpu, 2), y = (int16_t)b_a16(cpu, 0);
     POINT a = g < MAXH ? g_curpos[g] : (POINT){ 0, 0 };
@@ -2925,7 +3079,8 @@ void GDI_LINETO(CPU *cpu) {                 /* (hdc@4, x@2, y@0) */
     b_ret(cpu, 6);
 }
 
-void GDI_SETVIEWPORTORG(CPU *cpu) {         /* (hdc@4, x@2, y@0) -> DWORD old (y:x) */
+void GDI_SETVIEWPORTORG(CPU *cpu) {
+    gdi_note("GDI_SETVIEWPORTORG");         /* (hdc@4, x@2, y@0) -> DWORD old (y:x) */
     uint16_t g = b_a16(cpu, 4);
     HDC dc = wing_is_dc(g) ? wing_state_dc(cpu, g) : get_hdc(g);
     POINT old = { 0, 0 };
@@ -2956,6 +3111,7 @@ static uint32_t dib_bytes(const BITMAPINFOHEADER *h) {
 
 /* CreateDIBitmap(hdc@18, lpbmih@14/16, fdwInit@10/12, lpbInit@6/8, lpbmi@2/4, fuUsage@0) */
 void GDI_CREATEDIBITMAP(CPU *cpu) {
+    gdi_note("GDI_CREATEDIBITMAP");
     HDC dc = get_hdc(b_a16(cpu, 18));
     UINT usage = b_a16(cpu, 0);
     BITMAPINFO *hdr = bmi_copy(cpu, b_a16(cpu, 16), b_a16(cpu, 14), usage);
@@ -2980,6 +3136,7 @@ void GDI_CREATEDIBITMAP(CPU *cpu) {
 
 /* GetDIBits(hdc@16, hbm@14, uStartScan@12, cScanLines@10, lpvBits@6/8, lpbi@2/4, uUsage@0) */
 void GDI_GETDIBITS(CPU *cpu) {
+    gdi_note("GDI_GETDIBITS");
     if (getenv("ODD_TRACE_GETDIB")) { static int n; if (n++ < 20) {
         uint16_t io = b_a16(cpu, 2), is = b_a16(cpu, 4);
         int w = (int16_t)mem_read16(cpu, is, (uint16_t)(io + 4));
@@ -3018,6 +3175,7 @@ void GDI_GETDIBITS(CPU *cpu) {
 /* StretchDIBits(hdc@30, xD@28, yD@26, wD@24, hD@22, xS@20, yS@18, wS@16, hS@14,
                  lpBits@10/12, lpbmi@6/8, usage@4, rop@0/2) */
 void GDI_STRETCHDIBITS(CPU *cpu) {
+    gdi_note("GDI_STRETCHDIBITS");
     uint16_t g = b_a16(cpu, 30);
     int xd = (int16_t)b_a16(cpu, 28), yd = (int16_t)b_a16(cpu, 26);
     int wd = (int16_t)b_a16(cpu, 24), hd = (int16_t)b_a16(cpu, 22);
@@ -3057,19 +3215,22 @@ static RECT rd_rect(CPU *cpu, uint16_t seg, uint16_t off) {
     return r;
 }
 
-void USER_PTINRECT(CPU *cpu) {                 /* (lpRect@4/6, POINT x@0 y@2) */
+void USER_PTINRECT(CPU *cpu) {
+    gdi_note("USER_PTINRECT");                 /* (lpRect@4/6, POINT x@0 y@2) */
     RECT r = rd_rect(cpu, b_a16(cpu, 6), b_a16(cpu, 4));
     POINT p = { (int16_t)b_a16(cpu, 0), (int16_t)b_a16(cpu, 2) };
     cpu->ax = (uint16_t)PtInRect(&r, p);
     b_ret(cpu, 8);
 }
-void USER_EQUALRECT(CPU *cpu) {                /* (lpRect1@4/6, lpRect2@0/2) */
+void USER_EQUALRECT(CPU *cpu) {
+    gdi_note("USER_EQUALRECT");                /* (lpRect1@4/6, lpRect2@0/2) */
     RECT a = rd_rect(cpu, b_a16(cpu, 6), b_a16(cpu, 4));
     RECT b = rd_rect(cpu, b_a16(cpu, 2), b_a16(cpu, 0));
     cpu->ax = (uint16_t)EqualRect(&a, &b);
     b_ret(cpu, 8);
 }
-void USER_INTERSECTRECT(CPU *cpu) {            /* (lpDst@8/10, lpSrc1@4/6, lpSrc2@0/2) */
+void USER_INTERSECTRECT(CPU *cpu) {
+    gdi_note("USER_INTERSECTRECT");            /* (lpDst@8/10, lpSrc1@4/6, lpSrc2@0/2) */
     RECT a = rd_rect(cpu, b_a16(cpu, 6), b_a16(cpu, 4));
     RECT b = rd_rect(cpu, b_a16(cpu, 2), b_a16(cpu, 0)), d;
     cpu->ax = (uint16_t)IntersectRect(&d, &a, &b);
@@ -3078,30 +3239,35 @@ void USER_INTERSECTRECT(CPU *cpu) {            /* (lpDst@8/10, lpSrc1@4/6, lpSrc
     for (int i = 0; i < 4; i++) mem_write16(cpu, s, (uint16_t)(o + 2 * i), (uint16_t)v[i]);
     b_ret(cpu, 12);
 }
-void USER_INVERTRECT(CPU *cpu) {               /* (hdc@4, lpRect@0/2) */
+void USER_INVERTRECT(CPU *cpu) {
+    gdi_note("USER_INVERTRECT");               /* (hdc@4, lpRect@0/2) */
     RECT r = rd_rect(cpu, b_a16(cpu, 2), b_a16(cpu, 0));
     HDC dc = get_hdc(b_a16(cpu, 4));
     if (dc) InvertRect(dc, &r);
     b_ret(cpu, 6);
 }
 
-void GDI_SAVEDC(CPU *cpu) {                    /* (hdc@0) */
+void GDI_SAVEDC(CPU *cpu) {
+    gdi_note("GDI_SAVEDC");                    /* (hdc@0) */
     HDC dc = get_hdc(b_a16(cpu, 0));
     cpu->ax = (uint16_t)(dc ? SaveDC(dc) : 0);
     b_ret(cpu, 2);
 }
-void GDI_RESTOREDC(CPU *cpu) {                 /* (hdc@2, nSavedDC@0) */
+void GDI_RESTOREDC(CPU *cpu) {
+    gdi_note("GDI_RESTOREDC");                 /* (hdc@2, nSavedDC@0) */
     HDC dc = get_hdc(b_a16(cpu, 2));
     cpu->ax = (uint16_t)(dc && RestoreDC(dc, (int16_t)b_a16(cpu, 0)));
     b_ret(cpu, 4);
 }
-void GDI_INTERSECTCLIPRECT(CPU *cpu) {         /* (hdc@8, l@6, t@4, r@2, b@0) */
+void GDI_INTERSECTCLIPRECT(CPU *cpu) {
+    gdi_note("GDI_INTERSECTCLIPRECT");         /* (hdc@8, l@6, t@4, r@2, b@0) */
     HDC dc = get_hdc(b_a16(cpu, 8));
     cpu->ax = (uint16_t)(dc ? IntersectClipRect(dc, (int16_t)b_a16(cpu, 6), (int16_t)b_a16(cpu, 4),
                                                 (int16_t)b_a16(cpu, 2), (int16_t)b_a16(cpu, 0)) : 0);
     b_ret(cpu, 10);
 }
-void GDI_CREATERECTRGN(CPU *cpu) {             /* (l@6, t@4, r@2, b@0) */
+void GDI_CREATERECTRGN(CPU *cpu) {
+    gdi_note("GDI_CREATERECTRGN");             /* (l@6, t@4, r@2, b@0) */
     cpu->ax = put_hgdi(CreateRectRgn((int16_t)b_a16(cpu, 6), (int16_t)b_a16(cpu, 4),
                                      (int16_t)b_a16(cpu, 2), (int16_t)b_a16(cpu, 0)));
     b_ret(cpu, 8);
@@ -3110,7 +3276,8 @@ void GDI_CREATERECTRGN(CPU *cpu) {             /* (l@6, t@4, r@2, b@0) */
  * High builds its clip regions from RECT structs; without it the handle is
  * 0 and SelectClipRgn clips everything away (the boot's screen stayed black
  * even with BeginPaint/GetClipBox live). */
-void GDI_CREATERECTRGNINDIRECT(CPU *cpu) {     /* (lprc@0) */
+void GDI_CREATERECTRGNINDIRECT(CPU *cpu) {
+    gdi_note("GDI_CREATERECTRGNINDIRECT");     /* (lprc@0) */
     uint32_t p = b_a32(cpu, 0);
     uint16_t s = (uint16_t)(p >> 16), o = (uint16_t)p;
     int16_t l = (int16_t)b_a16(cpu, 0), t = (int16_t)b_a16(cpu, 2);
@@ -3120,83 +3287,99 @@ void GDI_CREATERECTRGNINDIRECT(CPU *cpu) {     /* (lprc@0) */
     cpu->ax = put_hgdi(CreateRectRgn(l, t, r, b));
     b_ret(cpu, 4);
 }
-void GDI_SELECTCLIPRGN(CPU *cpu) {             /* (hdc@2, hrgn@0) */
+void GDI_SELECTCLIPRGN(CPU *cpu) {
+    gdi_note("GDI_SELECTCLIPRGN");             /* (hdc@2, hrgn@0) */
     HDC dc = get_hdc(b_a16(cpu, 2));
     cpu->ax = (uint16_t)(dc ? SelectClipRgn(dc, (HRGN)get_hgdi(b_a16(cpu, 0))) : 0);
     b_ret(cpu, 4);
 }
-void GDI_RECTINREGION(CPU *cpu) {              /* (hrgn@4, lpRect@0/2) */
+void GDI_RECTINREGION(CPU *cpu) {
+    gdi_note("GDI_RECTINREGION");              /* (hrgn@4, lpRect@0/2) */
     RECT r = rd_rect(cpu, b_a16(cpu, 2), b_a16(cpu, 0));
     HRGN g = (HRGN)get_hgdi(b_a16(cpu, 4));
     cpu->ax = (uint16_t)(g && RectInRegion(g, &r));
     b_ret(cpu, 6);
 }
-void USER_GETUPDATERGN(CPU *cpu) {             /* (hwnd@4, hrgn@2, bErase@0) */
+void USER_GETUPDATERGN(CPU *cpu) {
+    gdi_note("USER_GETUPDATERGN");             /* (hwnd@4, hrgn@2, bErase@0) */
     HWND h = get_hwnd(b_a16(cpu, 4));
     HRGN g = (HRGN)get_hgdi(b_a16(cpu, 2));
     cpu->ax = (uint16_t)(h && g ? GetUpdateRgn(h, g, (BOOL)b_a16(cpu, 0)) : 0);
     b_ret(cpu, 6);
 }
-void USER_INVALIDATERGN(CPU *cpu) {            /* (hwnd@4, hrgn@2, bErase@0) */
+void USER_INVALIDATERGN(CPU *cpu) {
+    gdi_note("USER_INVALIDATERGN");            /* (hwnd@4, hrgn@2, bErase@0) */
     HWND h = get_hwnd(b_a16(cpu, 4));
     if (h) InvalidateRgn(h, (HRGN)get_hgdi(b_a16(cpu, 2)), (BOOL)b_a16(cpu, 0));
     b_ret(cpu, 6);
 }
-void USER_VALIDATERGN(CPU *cpu) {              /* (hwnd@2, hrgn@0) */
+void USER_VALIDATERGN(CPU *cpu) {
+    gdi_note("USER_VALIDATERGN");              /* (hwnd@2, hrgn@0) */
     HWND h = get_hwnd(b_a16(cpu, 2));
     if (h) ValidateRgn(h, (HRGN)get_hgdi(b_a16(cpu, 0)));
     b_ret(cpu, 4);
 }
 /* Font mapping, map mode and text alignment pass straight through. */
-void GDI_SETMAPPERFLAGS(CPU *cpu) {            /* (hdc@4, dwFlag@0/2) -> previous */
+void GDI_SETMAPPERFLAGS(CPU *cpu) {
+    gdi_note("GDI_SETMAPPERFLAGS");            /* (hdc@4, dwFlag@0/2) -> previous */
     HDC dc = get_hdc(b_a16(cpu, 4));
     DWORD r = dc ? SetMapperFlags(dc, b_a16(cpu, 0) | (DWORD)b_a16(cpu, 2) << 16) : 0;
     cpu->ax = (uint16_t)r; cpu->dx = (uint16_t)(r >> 16);
     b_ret(cpu, 6);
 }
-void GDI_SETMAPMODE(CPU *cpu) {                /* (hdc@2, mode@0) */
+void GDI_SETMAPMODE(CPU *cpu) {
+    gdi_note("GDI_SETMAPMODE");                /* (hdc@2, mode@0) */
     HDC dc = get_hdc(b_a16(cpu, 2));
     cpu->ax = (uint16_t)(dc ? SetMapMode(dc, b_a16(cpu, 0)) : 0);
     b_ret(cpu, 4);
 }
-void GDI_SETTEXTALIGN(CPU *cpu) {              /* (hdc@2, fMode@0) */
+void GDI_SETTEXTALIGN(CPU *cpu) {
+    gdi_note("GDI_SETTEXTALIGN");              /* (hdc@2, fMode@0) */
     HDC dc = get_hdc(b_a16(cpu, 2));
     cpu->ax = (uint16_t)(dc ? SetTextAlign(dc, b_a16(cpu, 0)) : 0);
     b_ret(cpu, 4);
 }
 
-void USER_GETMENUITEMCOUNT(CPU *cpu) {         /* (hMenu@0) */
+void USER_GETMENUITEMCOUNT(CPU *cpu) {
+    gdi_note("USER_GETMENUITEMCOUNT");         /* (hMenu@0) */
     HMENU m = get_hmenu(b_a16(cpu, 0));
     cpu->ax = (uint16_t)(m ? GetMenuItemCount(m) : -1);
     b_ret(cpu, 2);
 }
-void USER_REMOVEMENU(CPU *cpu) {               /* (hMenu@4, nPosition@2, wFlags@0) */
+void USER_REMOVEMENU(CPU *cpu) {
+    gdi_note("USER_REMOVEMENU");               /* (hMenu@4, nPosition@2, wFlags@0) */
     HMENU m = get_hmenu(b_a16(cpu, 4));
     cpu->ax = (uint16_t)(m && RemoveMenu(m, b_a16(cpu, 2), b_a16(cpu, 0)));
     b_ret(cpu, 6);
 }
 
-void USER_GETTOPWINDOW(CPU *cpu) {             /* (hwnd@0) */
+void USER_GETTOPWINDOW(CPU *cpu) {
+    gdi_note("USER_GETTOPWINDOW");             /* (hwnd@0) */
     HWND h = get_hwnd(b_a16(cpu, 0)), t = GetTopWindow(h);
     cpu->ax = t ? put_hwnd(t) : 0;
     b_ret(cpu, 2);
 }
-void USER_GETWINDOW(CPU *cpu) {                /* (hwnd@2, uCmd@0) */
+void USER_GETWINDOW(CPU *cpu) {
+    gdi_note("USER_GETWINDOW");                /* (hwnd@2, uCmd@0) */
     HWND h = get_hwnd(b_a16(cpu, 2)), t = h ? GetWindow(h, b_a16(cpu, 0)) : NULL;
     cpu->ax = t ? put_hwnd(t) : 0;
     b_ret(cpu, 4);
 }
-void USER_GETNEXTWINDOW(CPU *cpu) {            /* (hwnd@2, wFlag@0): GW_HWNDNEXT/PREV */
+void USER_GETNEXTWINDOW(CPU *cpu) {
+    gdi_note("USER_GETNEXTWINDOW");            /* (hwnd@2, wFlag@0): GW_HWNDNEXT/PREV */
     HWND h = get_hwnd(b_a16(cpu, 2)), t = h ? GetWindow(h, b_a16(cpu, 0)) : NULL;
     cpu->ax = t ? put_hwnd(t) : 0;
     b_ret(cpu, 4);
 }
 void USER_GETCAPTURE(CPU *cpu) {
+    gdi_note("USER_GETCAPTURE");
     HWND t = GetCapture();
     cpu->ax = t ? put_hwnd(t) : 0;
     b_ret(cpu, 0);
 }
-void USER_GETKEYSTATE(CPU *cpu) {              /* (nVirtKey@0) */
+void USER_GETKEYSTATE(CPU *cpu) {
+    gdi_note("USER_GETKEYSTATE");              /* (nVirtKey@0) */
+    host_pump_input();
     int vk = b_a16(cpu, 0);
     if (g_sim_on && (vk == VK_LBUTTON || vk == VK_RBUTTON))
         cpu->ax = (g_sim_btn & (vk == VK_LBUTTON ? 1 : 2)) ? 0xFF80 : 0;
@@ -3205,17 +3388,20 @@ void USER_GETKEYSTATE(CPU *cpu) {              /* (nVirtKey@0) */
     b_ret(cpu, 2);
 }
 
-void USER_REGISTERWINDOWMESSAGE(CPU *cpu) {    /* (lpString@0/2) */
+void USER_REGISTERWINDOWMESSAGE(CPU *cpu) {
+    gdi_note("USER_REGISTERWINDOWMESSAGE");    /* (lpString@0/2) */
     char s[256]; b_asciiz(cpu, b_a16(cpu, 2), b_a16(cpu, 0), s, sizeof s);
     cpu->ax = (uint16_t)RegisterWindowMessageA(s);
     b_ret(cpu, 4);
 }
-void USER_GLOBALADDATOM(CPU *cpu) {            /* (lpString@0/2) */
+void USER_GLOBALADDATOM(CPU *cpu) {
+    gdi_note("USER_GLOBALADDATOM");            /* (lpString@0/2) */
     char s[256]; b_asciiz(cpu, b_a16(cpu, 2), b_a16(cpu, 0), s, sizeof s);
     cpu->ax = GlobalAddAtomA(s);
     b_ret(cpu, 4);
 }
-void USER_GLOBALDELETEATOM(CPU *cpu) {         /* (nAtom@0) */
+void USER_GLOBALDELETEATOM(CPU *cpu) {
+    gdi_note("USER_GLOBALDELETEATOM");         /* (nAtom@0) */
     cpu->ax = GlobalDeleteAtom(b_a16(cpu, 0));
     b_ret(cpu, 2);
 }
@@ -3226,7 +3412,8 @@ void USER_GLOBALDELETEATOM(CPU *cpu) {         /* (nAtom@0) */
  * TranslateAccelerator hands the guest's message to Win32, which sends the
  * WM_COMMAND through host_wndproc to the guest.
  * ponytail: the HACCEL lives in the GDI handle table; nothing ever deletes it. */
-void USER_LOADACCELERATORS(CPU *cpu) {         /* (hinst@4, lpName@0/2: an id when its segment is 0) */
+void USER_LOADACCELERATORS(CPU *cpu) {
+    gdi_note("USER_LOADACCELERATORS");         /* (hinst@4, lpName@0/2: an id when its segment is 0) */
     uint16_t hinst = b_a16(cpu, 4), noff = b_a16(cpu, 0), nseg = b_a16(cpu, 2);
     char name[64] = "";
     if (nseg) b_asciiz(cpu, nseg, noff, name, sizeof name);
@@ -3249,7 +3436,8 @@ void USER_LOADACCELERATORS(CPU *cpu) {         /* (hinst@4, lpName@0/2: an id wh
     b_ret(cpu, 6);
 }
 
-void USER_TRANSLATEACCELERATOR(CPU *cpu) {     /* (hwnd@6, hAccTable@4, lpMsg@0/2) */
+void USER_TRANSLATEACCELERATOR(CPU *cpu) {
+    gdi_note("USER_TRANSLATEACCELERATOR");     /* (hwnd@6, hAccTable@4, lpMsg@0/2) */
     HWND h = get_hwnd(b_a16(cpu, 6));
     HACCEL a = (HACCEL)get_hgdi(b_a16(cpu, 4));
     uint16_t mo = b_a16(cpu, 0), ms = b_a16(cpu, 2);
@@ -3268,7 +3456,8 @@ void USER_TRANSLATEACCELERATOR(CPU *cpu) {     /* (hwnd@6, hAccTable@4, lpMsg@0/
 
 /* GetWindowDC(hwnd): the whole window's DC, frame included. The guest draws
  * only into the client area the host gives it, so the client DC answers. */
-void USER_GETWINDOWDC(CPU *cpu) { USER_GETDC(cpu); }
+void USER_GETWINDOWDC(CPU *cpu) {
+    gdi_note("USER_GETWINDOWDC"); USER_GETDC(cpu); }
 
 /* ---- Simulated input (RECOMP_INPUT) ----
  * The Win16 counterpart of native32's synthetic DirectInput: a headless or
@@ -3419,18 +3608,21 @@ void win16_sim_input_start(void) {
 }
 
 /* ---- GDI/USER calls first needed by Johnny Castaway (SCRANTIC.SCR, 1992) ---- */
-void GDI_SETROP2(CPU *cpu) {                  /* (hdc@2, mode@0) -> previous */
+void GDI_SETROP2(CPU *cpu) {
+    gdi_note("GDI_SETROP2");                  /* (hdc@2, mode@0) -> previous */
     HDC dc = get_hdc(b_a16(cpu, 2));
     cpu->ax = dc ? (uint16_t)SetROP2(dc, (int16_t)b_a16(cpu, 0)) : 0;
     b_ret(cpu, 4);
 }
-void GDI_GETPIXEL(CPU *cpu) {                 /* (hdc@4, x@2, y@0) -> COLORREF */
+void GDI_GETPIXEL(CPU *cpu) {
+    gdi_note("GDI_GETPIXEL");                 /* (hdc@4, x@2, y@0) -> COLORREF */
     HDC dc = get_hdc(b_a16(cpu, 4));
     COLORREF c = dc ? GetPixel(dc, (int16_t)b_a16(cpu, 2), (int16_t)b_a16(cpu, 0)) : CLR_INVALID;
     cpu->ax = (uint16_t)c; cpu->dx = (uint16_t)(c >> 16);
     b_ret(cpu, 6);
 }
-void GDI_SETPIXEL(CPU *cpu) {                 /* (hdc@8, x@6, y@4, COLORREF@0) */
+void GDI_SETPIXEL(CPU *cpu) {
+    gdi_note("GDI_SETPIXEL");                 /* (hdc@8, x@6, y@4, COLORREF@0) */
     HDC dc = get_hdc(b_a16(cpu, 8));
     COLORREF c = dc ? SetPixel(dc, (int16_t)b_a16(cpu, 6), (int16_t)b_a16(cpu, 4),
                                (COLORREF)recomp_guest_color(b_a32(cpu, 0))) : CLR_INVALID;
@@ -3439,6 +3631,7 @@ void GDI_SETPIXEL(CPU *cpu) {                 /* (hdc@8, x@6, y@4, COLORREF@0) *
 }
 /* CreateBrushIndirect(LOGBRUSH16 far *: style, COLORREF, hatch). */
 void GDI_CREATEBRUSHINDIRECT(CPU *cpu) {
+    gdi_note("GDI_CREATEBRUSHINDIRECT");
     uint16_t o = b_a16(cpu, 0), s = b_a16(cpu, 2);
     LOGBRUSH lb = { mem_read16(cpu, s, o),
                     (COLORREF)recomp_guest_color(mem_read16(cpu, s, (uint16_t)(o + 2)) |
@@ -3458,6 +3651,7 @@ void GDI_CREATEBRUSHINDIRECT(CPU *cpu) {
 }
 /* CreateBitmapIndirect(BITMAP16 far *: type, w, h, widthBytes, planes:8, bpp:8, bits far). */
 void GDI_CREATEBITMAPINDIRECT(CPU *cpu) {
+    gdi_note("GDI_CREATEBITMAPINDIRECT");
     uint16_t o = b_a16(cpu, 0), s = b_a16(cpu, 2);
     int w = (int16_t)mem_read16(cpu, s, (uint16_t)(o + 2)), h = (int16_t)mem_read16(cpu, s, (uint16_t)(o + 4));
     int wb = mem_read16(cpu, s, (uint16_t)(o + 6));
@@ -3471,6 +3665,7 @@ void GDI_CREATEBITMAPINDIRECT(CPU *cpu) {
 /* CreateDIBPatternBrush(hPackedDIB@2, wUsage@0): a global block holding a
  * BITMAPINFO and its bits; Win32's CreateDIBPatternBrushPt reads the same layout. */
 void GDI_CREATEDIBPATTERNBRUSH(CPU *cpu) {
+    gdi_note("GDI_CREATEDIBPATTERNBRUSH");
     uint16_t sel = b_a16(cpu, 2);
     const uint8_t *p = b_flat(cpu, sel, 0, 40);
     cpu->ax = p ? put_hgdi(CreateDIBPatternBrushPt(p, b_a16(cpu, 0))) : 0;
@@ -3489,16 +3684,21 @@ static void bitmap_bits(CPU *cpu, int set) {
     cpu->ax = (uint16_t)n; cpu->dx = (uint16_t)((uint32_t)n >> 16);
     b_ret(cpu, 10);
 }
-void GDI_GETBITMAPBITS(CPU *cpu) { bitmap_bits(cpu, 0); }
-void GDI_SETBITMAPBITS(CPU *cpu) { bitmap_bits(cpu, 1); }
-void USER_DRAWFOCUSRECT(CPU *cpu) {           /* (hdc@4, lpRect@0/2) */
+void GDI_GETBITMAPBITS(CPU *cpu) {
+    gdi_note("GDI_GETBITMAPBITS"); bitmap_bits(cpu, 0); }
+void GDI_SETBITMAPBITS(CPU *cpu) {
+    gdi_note("GDI_SETBITMAPBITS"); bitmap_bits(cpu, 1); }
+void USER_DRAWFOCUSRECT(CPU *cpu) {
+    gdi_note("USER_DRAWFOCUSRECT");           /* (hdc@4, lpRect@0/2) */
     HDC dc = get_hdc(b_a16(cpu, 4)); RECT r;
     b_rect_read(cpu, b_a16(cpu, 2), b_a16(cpu, 0), &r);
     if (dc) DrawFocusRect(dc, &r);
     b_ret(cpu, 6);
 }
-void USER_GETACTIVEWINDOW(CPU *cpu) { cpu->ax = hwnd_guest(GetActiveWindow()); b_ret(cpu, 0); }
-void USER_LSTRCMPI(CPU *cpu) {                /* (lpsz1@4/6, lpsz2@0/2) */
+void USER_GETACTIVEWINDOW(CPU *cpu) {
+    gdi_note("USER_GETACTIVEWINDOW"); cpu->ax = hwnd_guest(GetActiveWindow()); b_ret(cpu, 0); }
+void USER_LSTRCMPI(CPU *cpu) {
+    gdi_note("USER_LSTRCMPI");                /* (lpsz1@4/6, lpsz2@0/2) */
     char a[512], b[512];
     b_asciiz(cpu, b_a16(cpu, 6), b_a16(cpu, 4), a, sizeof a);
     b_asciiz(cpu, b_a16(cpu, 2), b_a16(cpu, 0), b, sizeof b);

@@ -243,6 +243,8 @@ static int pump_sdl(void) {
             break;
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
             int down = e.type == SDL_MOUSEBUTTONDOWN;
+            if (getenv("RECOMP_LOG_INPUT"))
+                fprintf(stderr, "[sdl] mouse %s at %d,%d btn %d\n", down ? "DOWN" : "UP", e.button.x, e.button.y, e.button.button);
             g_mouse_x = e.button.x; g_mouse_y = e.button.y;
             HWND t = g_btn_hwnd;
             if (down || !t) { t = mouse_target(g_mouse_x, g_mouse_y); if (down) g_btn_hwnd = t; }
@@ -273,6 +275,15 @@ static void ensure_sdl(void) {
     }
     g_sdl_ready = 1;
     host_init_screen_dc();
+}
+/* The engine polls the mouse and keyboard (GetCursorPos, GetAsyncKeyState) from
+ * its own frame and drag loops instead of reading messages, and spins on them
+ * until the button changes. SDL events were only drained from GetMessageA, so
+ * while the guest sat in such a loop no real click or key could ever arrive. */
+void host_pump_input(void) {
+    if (!g_sdl_ready) ensure_sdl();
+    pump_sdl();
+    timers_pump();
 }
 
 static int draw_clip_r = 640;
@@ -1353,7 +1364,90 @@ BOOL CloseHandle(HANDLE h) { (void)h; return TRUE; }
 DWORD WaitForSingleObject(HANDLE h, DWORD ms) { (void)h; (void)ms; return 0; }
 void ExitThread(DWORD c) { (void)c; }
 void ExitProcess(UINT c) { exit((int)c); }
-BOOL PlaySoundA(LPCSTR n, HMODULE m, DWORD f) { (void)n; (void)m; (void)f; return TRUE; }
+/* ---- sound ----
+ * PlaySoundA was `return TRUE` for the whole port: every "[sound] playing"
+ * line in the log came from the caller trusting that return, and the machine
+ * stayed silent. This is the real one, over SDL's audio queue: one device,
+ * opened on first use, and each sound decoded and converted to the device's
+ * format before queueing. sndPlaySound ever had one voice, so a new sound
+ * cuts the last one off. */
+static SDL_AudioDeviceID g_audio_dev;
+static SDL_AudioSpec     g_audio_have;
+static int audio_ensure(int hz, int channels) {
+    if (g_audio_dev && g_audio_have.freq == hz && g_audio_have.channels == (Uint8)(channels ? channels : 1))
+        return 1;
+    if (g_audio_dev) { SDL_CloseAudioDevice(g_audio_dev); g_audio_dev = 0; }
+    if (!g_sdl_ready) ensure_sdl();
+    if (!(SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) return 0;
+    SDL_AudioSpec want; memset(&want, 0, sizeof want);
+    want.freq = hz; want.format = AUDIO_S16SYS; want.channels = (Uint8)(channels ? channels : 1);
+    want.samples = 2048; want.callback = NULL;
+    memset(&g_audio_have, 0, sizeof g_audio_have);
+    g_audio_dev = SDL_OpenAudioDevice(NULL, 0, &want, &g_audio_have, 0);
+    if (!g_audio_dev) { fprintf(stderr, "[sound] SDL_OpenAudioDevice(%d Hz, %d ch): %s\n", hz, want.channels, SDL_GetError()); return 0; }
+    SDL_PauseAudioDevice(g_audio_dev, 0);
+    fprintf(stderr, "[sound] audio device open: %d Hz %d ch (wanted %d Hz %d ch)\n",
+            g_audio_have.freq, g_audio_have.channels, hz, want.channels);
+    return 1;
+}
+/* Decode a RIFF image and queue it for playback, converting to the device's
+ * format. Returns 1 if something was queued. */
+static int audio_queue_wav(const void *data, size_t len) {
+    if (!data || len < 12) return 0;
+    SDL_AudioSpec spec; Uint8 *buf = NULL; Uint32 blen = 0;
+    if (!SDL_LoadWAV_RW(SDL_RWFromConstMem(data, (int)len), 1, &spec, &buf, &blen)) {
+        fprintf(stderr, "[sound] SDL_LoadWAV failed on %u bytes (RIFF %c%c%c%c)\n", (unsigned)len,
+                ((const char*)data)[0], ((const char*)data)[1], ((const char*)data)[2], ((const char*)data)[3]);
+        return 0;
+    }
+    int ok = 0;
+    if (audio_ensure(spec.freq, spec.channels)) {
+        SDL_AudioCVT cvt;
+        if (SDL_BuildAudioCVT(&cvt, spec.format, spec.channels, spec.freq,
+                              g_audio_have.format, g_audio_have.channels, g_audio_have.freq) >= 0) {
+            SDL_LockAudioDevice(g_audio_dev);
+            SDL_ClearQueuedAudio(g_audio_dev);
+            if (cvt.needed == 0) ok = SDL_QueueAudio(g_audio_dev, buf, blen) == 0;
+            else {
+                cvt.len = (int)blen;
+                cvt.buf = (Uint8 *)malloc((size_t)cvt.len * (size_t)cvt.len_mult);
+                if (cvt.buf) {
+                    memcpy(cvt.buf, buf, blen);
+                    if (SDL_ConvertAudio(&cvt) == 0)
+                        ok = SDL_QueueAudio(g_audio_dev, cvt.buf, (Uint32)cvt.len_cvt) == 0;
+                    free(cvt.buf);
+                }
+            }
+            SDL_UnlockAudioDevice(g_audio_dev);
+            if (ok) fprintf(stderr, "[sound] queued %u bytes @ %d Hz %d ch -> device %d Hz %d ch\n",
+                            blen, spec.freq, spec.channels, g_audio_have.freq, g_audio_have.channels);
+        }
+    }
+    SDL_FreeWAV(buf);
+    return ok;
+}
+BOOL PlaySoundA(LPCSTR n, HMODULE m, DWORD f) {
+    (void)m;
+    if (getenv("PCRECOMP_MUTE") || getenv("RECOMP_HEADLESS")) return TRUE;
+    if (!n || !*n) { if (g_audio_dev) SDL_ClearQueuedAudio(g_audio_dev); return TRUE; }
+    if (f & SND_MEMORY) {
+        /* Win32's SND_MEMORY has no length argument: the RIFF header carries it. */
+        const uint8_t *p = (const uint8_t *)n;
+        uint32_t sz = (uint32_t)p[4] | ((uint32_t)p[5] << 8) | ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
+        if (sz < 4 || sz > 0x4000000u) return FALSE;
+        return audio_queue_wav(p, (size_t)sz + 8) ? TRUE : FALSE;
+    }
+    { FILE *fp = fopen(n, "rb");
+      if (!fp) return FALSE;
+      fseek(fp, 0, SEEK_END); long sz = ftell(fp); fseek(fp, 0, SEEK_SET);
+      if (sz < 12 || sz > 0x4000000l) { fclose(fp); return FALSE; }
+      uint8_t *img = (uint8_t *)malloc((size_t)sz);
+      int ok = 0;
+      if (img && fread(img, 1, (size_t)sz, fp) == (size_t)sz) ok = audio_queue_wav(img, (size_t)sz);
+      free(img); fclose(fp);
+      return ok ? TRUE : FALSE;
+    }
+}
 MCIERROR mciSendCommandA(MCIDEVICEID d, UINT m, DWORD f, DWORD_PTR p) { (void)d;(void)m;(void)f;(void)p; return 0; }
 MCIERROR mciSendStringA(LPCSTR c, LPSTR r, UINT n, HWND h) { (void)c;(void)r;(void)n;(void)h; return 0; }
 UINT timeGetTime(void) { return (UINT)now_ms(); }

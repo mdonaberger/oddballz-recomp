@@ -13,6 +13,7 @@
  * GlobalReAlloc never has to move a block (a selector addresses <=64K anyway).
  */
 #include "runtime_api.h"
+void gdi_note(const char *);
 #include "ne_resources.h"
 #include "recomp_game.h"
 #include <stdio.h>
@@ -133,6 +134,7 @@ static void gfree(CPU *cpu, uint16_t sel) {
 }
 
 void KERNEL_GLOBALALLOC(CPU *cpu) {
+    gdi_note("KERNEL_GLOBALALLOC");
     uint16_t wFlags = a16(cpu, 4);
     uint32_t bytes  = a32(cpu, 0);
     uint16_t sel    = galloc(cpu, bytes);
@@ -144,6 +146,7 @@ void KERNEL_GLOBALALLOC(CPU *cpu) {
 }
 
 void KERNEL_GLOBALREALLOC(CPU *cpu) {
+    gdi_note("KERNEL_GLOBALREALLOC");
     uint16_t hMem  = a16(cpu, 6);
     uint32_t bytes = a32(cpu, 2);
     if (bytes == 0) bytes = 1;
@@ -164,47 +167,56 @@ void KERNEL_GLOBALREALLOC(CPU *cpu) {
 }
 
 void KERNEL_GLOBALFREE(CPU *cpu) {
+    gdi_note("KERNEL_GLOBALFREE");
     uint16_t hMem = a16(cpu, 0);
     gfree(cpu, hMem);
     cpu->ax = 0;                            /* NULL == success */
     ret(cpu, 2);
 }
 
-void KERNEL_GLOBALLOCK(CPU *cpu) {          /* -> far ptr DX:AX = handle:0000 */
+void KERNEL_GLOBALLOCK(CPU *cpu) {
+    gdi_note("KERNEL_GLOBALLOCK");          /* -> far ptr DX:AX = handle:0000 */
     uint16_t hMem = a16(cpu, 0);
     cpu->dx = hMem; cpu->ax = 0;
     ret(cpu, 2);
 }
 
-void KERNEL_GLOBALUNLOCK(CPU *cpu) { cpu->ax = 0; ret(cpu, 2); }
+void KERNEL_GLOBALUNLOCK(CPU *cpu) {
+    gdi_note("KERNEL_GLOBALUNLOCK"); cpu->ax = 0; ret(cpu, 2); }
 
 /* GetFreeSpace(flags) -> DX:AX bytes free in the global heap. A game checks it
  * at startup (SimAnt: "not enough memory to run" on 0): report 16 MB, a
  * well-equipped 1993 machine, not the host's gigabytes, which a 32-bit
  * DWORD would wrap or a game might multiply. */
-void KERNEL_GETFREESPACE(CPU *cpu) { cpu->dx = 0x0100; cpu->ax = 0; ret(cpu, 2); }
+void KERNEL_GETFREESPACE(CPU *cpu) {
+    gdi_note("KERNEL_GETFREESPACE"); cpu->dx = 0x0100; cpu->ax = 0; ret(cpu, 2); }
 
 /* GlobalCompact(dwMinFree) -> the largest free block, the same 16 MB. SimAnt
  * calls it after loading its art and stops with "Fatal Error" on 0. */
-void KERNEL_GLOBALCOMPACT(CPU *cpu) { cpu->dx = 0x0100; cpu->ax = 0; ret(cpu, 4); }
+void KERNEL_GLOBALCOMPACT(CPU *cpu) {
+    gdi_note("KERNEL_GLOBALCOMPACT"); cpu->dx = 0x0100; cpu->ax = 0; ret(cpu, 4); }
 
 /* LockSegment(seg) -> the segment, locked; -1 means the caller's DS. Nothing
  * moves here, so there is nothing to lock. */
 void KERNEL_LOCKSEGMENT(CPU *cpu) {
+    gdi_note("KERNEL_LOCKSEGMENT");
     uint16_t s = a16(cpu, 0);
     cpu->ax = s == 0xFFFF ? cpu->ds : s;
     ret(cpu, 2);
 }
-void KERNEL_UNLOCKSEGMENT(CPU *cpu) { cpu->ax = 0; ret(cpu, 2); }
+void KERNEL_UNLOCKSEGMENT(CPU *cpu) {
+    gdi_note("KERNEL_UNLOCKSEGMENT"); cpu->ax = 0; ret(cpu, 2); }
 
-void KERNEL_GLOBALSIZE(CPU *cpu) {          /* -> DWORD size in DX:AX */
+void KERNEL_GLOBALSIZE(CPU *cpu) {
+    gdi_note("KERNEL_GLOBALSIZE");          /* -> DWORD size in DX:AX */
     uint16_t hMem = a16(cpu, 0);
     uint32_t sz = (hMem ? g_sel_size[hMem] : 0);
     cpu->ax = (uint16_t)sz; cpu->dx = (uint16_t)(sz >> 16);
     ret(cpu, 2);
 }
 
-void KERNEL_GLOBALHANDLE(CPU *cpu) {        /* -> DX:AX = selector:handle (same) */
+void KERNEL_GLOBALHANDLE(CPU *cpu) {
+    gdi_note("KERNEL_GLOBALHANDLE");        /* -> DX:AX = selector:handle (same) */
     uint16_t sel = a16(cpu, 0);
     cpu->dx = sel; cpu->ax = sel;
     ret(cpu, 2);
@@ -223,7 +235,8 @@ static int map_guest_path(const char *g, char *host, int hostsz);
 int recomp_is_mmsystem(const char *path);
 int recomp_mmsystem_proc(const char *name, uint16_t *seg, uint16_t *off);
 
-void KERNEL_LOADLIBRARY(CPU *cpu) {         /* LoadLibrary(lpLibFileName) */
+void KERNEL_LOADLIBRARY(CPU *cpu) {
+    gdi_note("KERNEL_LOADLIBRARY");         /* LoadLibrary(lpLibFileName) */
     char name[128]; read_asciiz(cpu, a16(cpu, 2), a16(cpu, 0), name, sizeof name);
     if (recomp_is_mmsystem(name)) {
         IMPL_LOG("[win16] LoadLibrary(%s) -> MMSYSTEM\n", name);
@@ -246,7 +259,8 @@ void KERNEL_LOADLIBRARY(CPU *cpu) {         /* LoadLibrary(lpLibFileName) */
     ret(cpu, 4);
 }
 
-void KERNEL_GETPROCADDRESS(CPU *cpu) {      /* GetProcAddress(hModule, lpProcName) */
+void KERNEL_GETPROCADDRESS(CPU *cpu) {
+    gdi_note("KERNEL_GETPROCADDRESS");      /* GetProcAddress(hModule, lpProcName) */
     uint16_t noff = a16(cpu, 0), nseg = a16(cpu, 2), hmod = a16(cpu, 4);
     char name[128] = "";
     uint16_t seg = 0, off = 0;
@@ -275,23 +289,29 @@ void KERNEL_GETPROCADDRESS(CPU *cpu) {      /* GetProcAddress(hModule, lpProcNam
  * address is the right answer. Returning 0 registered Oddballz's window class
  * with a null WNDPROC. */
 void KERNEL_MAKEPROCINSTANCE(CPU *cpu) {
+    gdi_note("KERNEL_MAKEPROCINSTANCE");
     cpu->ax = a16(cpu, 2);                  /* offset of lpProc */
     cpu->dx = a16(cpu, 4);                  /* selector of lpProc */
     ret(cpu, 6);
 }
-void KERNEL_FREEPROCINSTANCE(CPU *cpu) { ret(cpu, 4); }
+void KERNEL_FREEPROCINSTANCE(CPU *cpu) {
+    gdi_note("KERNEL_FREEPROCINSTANCE"); ret(cpu, 4); }
 
 void dos_int21(CPU *cpu);
 
-void KERNEL_FREELIBRARY(CPU *cpu) { cpu->ax = 1; ret(cpu, 2); }
+void KERNEL_FREELIBRARY(CPU *cpu) {
+    gdi_note("KERNEL_FREELIBRARY"); cpu->ax = 1; ret(cpu, 2); }
 
 /* DOS3CALL: INT 21h with the guest's registers already set. The host's
  * dos_int21 path implements the DOS calls this engine uses; the shim pops only
  * the far return address (purge 0). */
-void KERNEL_DOS3CALL(CPU *cpu) { dos_int21(cpu); ret(cpu, 0); }
-void KERNEL_FREERESOURCE(CPU *cpu) { cpu->ax = 0; ret(cpu, 2); }  /* FALSE == still in use, ok */
+void KERNEL_DOS3CALL(CPU *cpu) {
+    gdi_note("KERNEL_DOS3CALL"); dos_int21(cpu); ret(cpu, 0); }
+void KERNEL_FREERESOURCE(CPU *cpu) {
+    gdi_note("KERNEL_FREERESOURCE"); cpu->ax = 0; ret(cpu, 2); }  /* FALSE == still in use, ok */
 
-void USER_LOADSTRING(CPU *cpu) {           /* LoadString(hInst,uID,lpBuf,nMax) */
+void USER_LOADSTRING(CPU *cpu) {
+    gdi_note("USER_LOADSTRING");           /* LoadString(hInst,uID,lpBuf,nMax) */
     uint16_t hinst = a16(cpu, 8), id = a16(cpu, 6);
     uint16_t boff = a16(cpu, 2), bseg = a16(cpu, 4);
     int nmax = (int)a16(cpu, 0);
@@ -316,12 +336,19 @@ static int res_arg(CPU *cpu, int off_idx, char *strbuf, int strmax) {
     return -1;                                          /* string in strbuf */
 }
 
-void KERNEL_FINDRESOURCE(CPU *cpu) {        /* FindResource(hInst,lpName,lpType) */
+void KERNEL_FINDRESOURCE(CPU *cpu) {
+    gdi_note("KERNEL_FINDRESOURCE");        /* FindResource(hInst,lpName,lpType) */
     uint16_t hinst = a16(cpu, 8);
     char tstr[64], nstr[64];
     int tint = res_arg(cpu, 0, tstr, sizeof tstr);   /* lpType @0/2 */
     int nint = res_arg(cpu, 4, nstr, sizeof nstr);   /* lpName @4/6 */
     uint16_t hrsrc = ne_find_resource(hinst, tint, tstr, nint, nstr);
+    if (hrsrc && getenv("ODD_DUMP_OUTCALL") && (strstr(tstr, "out") || strstr(nstr, "pal"))) {
+        uint32_t len = 0; const uint8_t *b = ne_resource_bytes(hrsrc, &len);
+        fprintf(stderr, "[outpal] hinst=%04X type=%s name=%s -> %04X len=%u:", hinst, tstr, nstr, hrsrc, len);
+        for (uint32_t i = 0; i < len && i < 96; i++) fprintf(stderr, " %02X", b[i]);
+        fprintf(stderr, "\n");
+    }
     if (getenv("RECOMP_LOG_ALLRES")) fprintf(stderr, "[res] FindResource(hInst=%04X type=%d/%s name=%d/%s) -> %04X\n", hinst, tint, tstr, nint, nstr, hrsrc);
     IMPL_LOG("[win16] FindResource(hInst=%04X type=%d/%s name=%d/%s) -> %04X\n",
              hinst, tint, tstr, nint, nstr, hrsrc);
@@ -343,7 +370,8 @@ void KERNEL_FINDRESOURCE(CPU *cpu) {        /* FindResource(hInst,lpName,lpType)
     ret(cpu, 10);
 }
 
-void KERNEL_LOADRESOURCE(CPU *cpu) {        /* LoadResource(hInst,hResInfo) -> HGLOBAL */
+void KERNEL_LOADRESOURCE(CPU *cpu) {
+    gdi_note("KERNEL_LOADRESOURCE");        /* LoadResource(hInst,hResInfo) -> HGLOBAL */
     uint16_t hrsrc = a16(cpu, 0);
     uint32_t len = 0;
     const uint8_t *bytes = ne_resource_bytes(hrsrc, &len);
@@ -360,13 +388,15 @@ void KERNEL_LOADRESOURCE(CPU *cpu) {        /* LoadResource(hInst,hResInfo) -> H
     ret(cpu, 4);
 }
 
-void KERNEL_LOCKRESOURCE(CPU *cpu) {        /* LockResource(hResData) -> far ptr */
+void KERNEL_LOCKRESOURCE(CPU *cpu) {
+    gdi_note("KERNEL_LOCKRESOURCE");        /* LockResource(hResData) -> far ptr */
     uint16_t sel = a16(cpu, 0);
     cpu->dx = sel; cpu->ax = 0;             /* sel:0000 */
     ret(cpu, 2);
 }
 
-void KERNEL_SIZEOFRESOURCE(CPU *cpu) {      /* SizeofResource(hInst,hResInfo) -> DWORD */
+void KERNEL_SIZEOFRESOURCE(CPU *cpu) {
+    gdi_note("KERNEL_SIZEOFRESOURCE");      /* SizeofResource(hInst,hResInfo) -> DWORD */
     uint16_t hrsrc = a16(cpu, 0);
     uint32_t len = 0;
     ne_resource_bytes(hrsrc, &len);
@@ -381,6 +411,7 @@ static uint16_t lfile_add(FILE *f);
  * resource's bytes in its module. Stubbed, it returned 0 and Oddballz read a
  * size of 1 GB out of whatever handle 0 was. */
 void KERNEL_ACCESSRESOURCE(CPU *cpu) {
+    gdi_note("KERNEL_ACCESSRESOURCE");
     uint16_t hrsrc = a16(cpu, 0);
     char path[512]; uint32_t off = 0;
     FILE *f = ne_resource_file(hrsrc, path, sizeof path, &off) ? fopen(path, "rb") : NULL;
@@ -545,14 +576,16 @@ void wing_draw_end(CPU *cpu, uint16_t gdc, const RECT *bounds) {
 int wing_is_dc(uint16_t h)  { return h >= WING_DC_HANDLE && h < WING_DC_HANDLE + WING_DC_MAX; }
 int wing_is_bmp(uint16_t h) { return wing_index_of(h) >= 0; }
 
-void WING_WINGCREATEDC(CPU *cpu) {          /* WinGCreateDC(void) -> HDC */
+void WING_WINGCREATEDC(CPU *cpu) {
+    gdi_note("WING_WINGCREATEDC");          /* WinGCreateDC(void) -> HDC */
     cpu->ax = (uint16_t)(WING_DC_HANDLE +
                          (g_nwingdc < WING_DC_MAX ? g_nwingdc++ : WING_DC_MAX - 1));
     IMPL_LOG("[win16] WinGCreateDC -> %04X\n", cpu->ax);
     ret(cpu, 0);
 }
 
-void WING_WINGRECOMMENDDIBFORMAT(CPU *cpu) {/* WinGRecommendDIBFormat(BITMAPINFO*) */
+void WING_WINGRECOMMENDDIBFORMAT(CPU *cpu) {
+    gdi_note("WING_WINGRECOMMENDDIBFORMAT");/* WinGRecommendDIBFormat(BITMAPINFO*) */
     uint16_t off = a16(cpu, 0), seg = a16(cpu, 2);
     /* Fill a top-down 8bpp BI_RGB BITMAPINFOHEADER. biHeight=-1 signals top-down. */
     mem_write32(cpu, seg, off + 0,  40);    /* biSize */
@@ -667,7 +700,8 @@ static void sys_palette_entry(unsigned i, uint8_t *r, uint8_t *g, uint8_t *b) {
     }
 }
 
-void GDI_GETSYSTEMPALETTEENTRIES(CPU *cpu) { /* (hdc@8, iStart@6, n@4, lppe@0/2) */
+void GDI_GETSYSTEMPALETTEENTRIES(CPU *cpu) {
+    gdi_note("GDI_GETSYSTEMPALETTEENTRIES"); /* (hdc@8, iStart@6, n@4, lppe@0/2) */
     uint16_t start = a16(cpu, 6), n = a16(cpu, 4);
     uint16_t off = a16(cpu, 0), seg = a16(cpu, 2);
     uint16_t got = 0;
@@ -686,14 +720,16 @@ void GDI_GETSYSTEMPALETTEENTRIES(CPU *cpu) { /* (hdc@8, iStart@6, n@4, lppe@0/2)
     ret(cpu, 10);
 }
 
-void GDI_GETSYSTEMPALETTEUSE(CPU *cpu) {     /* (hdc@0) -> SYSPAL_STATIC */
+void GDI_GETSYSTEMPALETTEUSE(CPU *cpu) {
+    gdi_note("GDI_GETSYSTEMPALETTEUSE");     /* (hdc@0) -> SYSPAL_STATIC */
     cpu->ax = 1;
     ret(cpu, 2);
 }
 
 /* Win16 LOGPALETTE: palVersion@0(2) palNumEntries@2(2) then PALETTEENTRY[]
  * {peRed, peGreen, peBlue, peFlags}. GDI wants RGBQUAD {B,G,R,0}. */
-void GDI_CREATEPALETTE(CPU *cpu) {           /* (lpLogPalette@0/2) */
+void GDI_CREATEPALETTE(CPU *cpu) {
+    gdi_note("GDI_CREATEPALETTE");           /* (lpLogPalette@0/2) */
     uint16_t off = a16(cpu, 0), seg = a16(cpu, 2);
     uint16_t handle = 0;
     if (seg && g_npal < MAXPAL) {
@@ -732,7 +768,8 @@ void GDI_CREATEPALETTE(CPU *cpu) {           /* (lpLogPalette@0/2) */
     ret(cpu, 4);
 }
 
-void USER_SELECTPALETTE(CPU *cpu) {          /* (hdc@4, hpal@2, bForceBkgd@0) */
+void USER_SELECTPALETTE(CPU *cpu) {
+    gdi_note("USER_SELECTPALETTE");          /* (hdc@4, hpal@2, bForceBkgd@0) */
     uint16_t h = a16(cpu, 2);
     for (int i = 0; i < g_npal; i++)
         if (g_pals[i].h == h) {
@@ -753,7 +790,8 @@ void USER_SELECTPALETTE(CPU *cpu) {          /* (hdc@4, hpal@2, bForceBkgd@0) */
     ret(cpu, 6);
 }
 
-void USER_REALIZEPALETTE(CPU *cpu) {         /* (hdc@0) */
+void USER_REALIZEPALETTE(CPU *cpu) {
+    gdi_note("USER_REALIZEPALETTE");         /* (hdc@0) */
     cpu->ax = 0;
     ret(cpu, 2);
 }
@@ -791,9 +829,12 @@ static void pal_entries(CPU *cpu, int set) {
     cpu->ax = done;
     ret(cpu, 10);
 }
-void GDI_GETPALETTEENTRIES(CPU *cpu) { pal_entries(cpu, 0); }
-void GDI_SETPALETTEENTRIES(CPU *cpu) { pal_entries(cpu, 1); }
-void GDI_ANIMATEPALETTE(CPU *cpu)    { pal_entries(cpu, 1); cpu->ax = 0; }
+void GDI_GETPALETTEENTRIES(CPU *cpu) {
+    gdi_note("GDI_GETPALETTEENTRIES"); pal_entries(cpu, 0); }
+void GDI_SETPALETTEENTRIES(CPU *cpu) {
+    gdi_note("GDI_SETPALETTEENTRIES"); pal_entries(cpu, 1); }
+void GDI_ANIMATEPALETTE(CPU *cpu)    {
+    gdi_note("GDI_ANIMATEPALETTE"); pal_entries(cpu, 1); cpu->ax = 0; }
 
 /* A scratch guest block for marshalling host structures the engine expects to
  * read through a far pointer (WM_DRAWITEM's DRAWITEMSTRUCT, so far). One
@@ -807,6 +848,7 @@ void GDI_ANIMATEPALETTE(CPU *cpu)    { pal_entries(cpu, 1); cpu->ax = 0; }
  *   wUsage@0 lpbmi@2(4) lpBits@6(4) nNumScans@10 nStartScan@12
  *   YSrc@14 XSrc@16 nHeight@18 nWidth@20 YDest@22 XDest@24 hdc@26 */
 void GDI_SETDIBITSTODEVICE(CPU *cpu) {
+    gdi_note("GDI_SETDIBITSTODEVICE");
     uint16_t usage = a16(cpu, 0);
     uint16_t bmio = a16(cpu, 2),  bmis = a16(cpu, 4);
     uint16_t bito = a16(cpu, 6),  bits = a16(cpu, 8);
@@ -817,6 +859,7 @@ void GDI_SETDIBITSTODEVICE(CPU *cpu) {
     uint16_t ghdc = a16(cpu, 26);
 
     extern HDC recomp_real_hdc(uint16_t);
+    gdi_note("GDI_SETDIBITSTODEVICE");
     HDC dc = recomp_real_hdc(ghdc);
     if (!dc || !bmis || !bits) { cpu->ax = 0; ret(cpu, 28); return; }
 
@@ -885,7 +928,8 @@ uint16_t recomp_guest_scratch(CPU *cpu, uint32_t bytes) {
     return sel;
 }
 
-void WING_WINGCREATEBITMAP(CPU *cpu) {      /* WinGCreateBitmap(HDC,BITMAPINFO*,void**) */
+void WING_WINGCREATEBITMAP(CPU *cpu) {
+    gdi_note("WING_WINGCREATEBITMAP");      /* WinGCreateBitmap(HDC,BITMAPINFO*,void**) */
     /* TEMP DIAG (uncommitted): WinG usage counter */
     { static unsigned long wn; wn++;
       if (wn % 1 == 0 && wn <= 20) fprintf(stderr, "[diag] WINGCREATEBITMAP #%lu\n", wn); }
@@ -1181,17 +1225,19 @@ int recomp_gdi_bitblt(CPU *cpu);   /* win32_backend.c */
  * icon or a CreateBitmap mask, or none for a pattern ROP -- is a real GDI
  * BitBlt with the game's raster operation: routed to WinG, CivNet's icons and
  * buttons all came out as whichever WinG surface was used last. */
-static unsigned long g_hist[32]; static const char *g_histn[32]; static int g_nhist;
-static void gdi_hist(const char *name) {
-    for (int i = 0; i < g_nhist; i++) if (g_histn[i] == name) { g_hist[i]++; return; }
-    if (g_nhist < 32) { g_histn[g_nhist] = name; g_hist[g_nhist] = 1; g_nhist++; }
+static struct { const char *n; unsigned long c; } g_hist[512]; static int g_nhist;
+void gdi_note(const char *name) {
+    if (!getenv("ODD_TRACE_HIST")) return;
+    for (int i = 0; i < g_nhist; i++) if (g_hist[i].n == name) { g_hist[i].c++; return; }
+    if (g_nhist < 512) { g_hist[g_nhist].n = name; g_hist[g_nhist].c = 1; g_nhist++; }
 }
 void gdi_hist_report(void) {
     if (!getenv("ODD_TRACE_HIST")) return;
-    for (int i = 0; i < g_nhist; i++) fprintf(stderr, "[hist] %s %lu\n", g_histn[i], g_hist[i]);
+    for (int i = 0; i < g_nhist; i++) fprintf(stderr, "[hist] %s %lu\n", g_hist[i].n, g_hist[i].c);
 }
 void GDI_BITBLT(CPU *cpu) {
-    if (getenv("ODD_TRACE_HIST")) gdi_hist("BITBLT");
+    gdi_note("GDI_BITBLT");
+    gdi_note("GDI_BITBLT");
     if (getenv("ODD_TRACE_ROP2")) {
         static unsigned long hist[16]; static int kinds[16], nk;
         unsigned long r = a32(cpu, 0); int k = -1;
@@ -1217,6 +1263,7 @@ void GDI_BITBLT(CPU *cpu) {
  * bytes (below sp is free), so its pop of 4 + 20 is exactly our 4 + 16.
  * Space Bucks puts every frame on screen with it. */
 void WING_WINGBITBLT(CPU *cpu) {
+    gdi_note("WING_WINGBITBLT");
     uint16_t a[10];
     a[9] = a16(cpu, 14); a[8] = a16(cpu, 12); a[7] = a16(cpu, 10);   /* hdcDest x y */
     a[6] = a16(cpu, 8);  a[5] = a16(cpu, 6);                         /* w h dest    */
@@ -1236,6 +1283,7 @@ void WING_WINGBITBLT(CPU *cpu) {
  * this way (Space Bucks) and gets NULL hmemcpy's a whole frame over low
  * memory, the stack included. */
 void WING_WINGGETDIBPOINTER(CPU *cpu) {
+    gdi_note("WING_WINGGETDIBPOINTER");
     uint16_t poff = a16(cpu, 0), pseg = a16(cpu, 2), hbm = a16(cpu, 4);
     if (getenv("ODD_TRACE_WINGCOL")) fprintf(stderr, "[wingdibptr] hbm=%04X\n", hbm);
     int i = wing_index_of(hbm);
@@ -1277,12 +1325,19 @@ static void wing_colors(CPU *cpu, int set) {
     cpu->ax = done;
     ret(cpu, 10);
 }
-void WING_WINGSETDIBCOLORTABLE(CPU *cpu) { wing_colors(cpu, 1); }
-void WING_WINGGETDIBCOLORTABLE(CPU *cpu) { wing_colors(cpu, 0); }
+void WING_WINGSETDIBCOLORTABLE(CPU *cpu) {
+    gdi_note("WING_WINGSETDIBCOLORTABLE"); wing_colors(cpu, 1); }
+void WING_WINGGETDIBCOLORTABLE(CPU *cpu) {
+    gdi_note("WING_WINGGETDIBCOLORTABLE"); wing_colors(cpu, 0); }
 
 int recomp_gdi_stretchblt(CPU *cpu);   /* win32_backend.c */
 void GDI_STRETCHBLT(CPU *cpu) {
-    if (getenv("ODD_TRACE_HIST")) gdi_hist("STRETCHBLT");
+    gdi_note("GDI_STRETCHBLT");
+    if (getenv("ODD_TRACE_HDCPAIR")) { static int n; if (n++ < 20)
+        fprintf(stderr, "[hdcpair] StretchBlt hd=%u src=%u %d,%d %dx%d -> %d,%d\n",
+            a16(cpu,22), a16(cpu,12), (int16_t)a16(cpu,20), (int16_t)a16(cpu,18),
+            (int16_t)a16(cpu,16), (int16_t)a16(cpu,14), (int16_t)a16(cpu,10), (int16_t)a16(cpu,8)); }
+    gdi_note("GDI_STRETCHBLT");
     if (getenv("ODD_TRACE_ROP2")) {
         static unsigned long hist[16]; static int kinds[16], nk;
         unsigned long r = a32(cpu, 0); int k = -1;
@@ -1308,6 +1363,7 @@ void GDI_STRETCHBLT(CPU *cpu) {
 volatile int recomp_snap_req;   /* RECOMP_DUMP_BLIT=snapN: set to dump every surface at the next blit */
 long g_blit_count;
 void WING_WINGSTRETCHBLT(CPU *cpu) {
+    gdi_note("WING_WINGSTRETCHBLT");
     { g_blit_count++;
       static long n; if (getenv("ODD_COUNT_BLIT")) { n++; if (n == 1 || n % 500 == 0) fprintf(stderr, "[blits] %ld\n", n); }
       { const char *at = getenv("RECOMP_CAPTURE_AFTER_BLITS");
@@ -1655,7 +1711,11 @@ void WING_WINGSTRETCHBLT(CPU *cpu) {
         static const char *eb; static int inited, nleft;
         if (!inited) { inited = 1; eb = getenv("RECOMP_EXIT_BLITS");
                        nleft = eb ? atoi(eb) : 0; }
-        if (eb && --nleft <= 0) { fflush(stderr); _exit(0); }
+        if (eb && --nleft <= 0) {
+            extern void gdi_hist_report(void);
+            gdi_hist_report();
+            fflush(stderr); _exit(0);
+        }
     }
     {   const char *cd = getenv("RECOMP_DIFF");
         if (cd && i == 0) surf_diff(cpu, i, atoi(cd));
@@ -1764,6 +1824,7 @@ void WING_WINGSTRETCHBLT(CPU *cpu) {
  * _setargv etc.) keys off this succeeding; a stub returning 0 made startup
  * report "Out of memory in _setargv". */
 void KERNEL_LOCALINIT(CPU *cpu) {
+    gdi_note("KERNEL_LOCALINIT");
     uint16_t uEnd = a16(cpu, 0), uStart = a16(cpu, 2), uSeg = a16(cpu, 4);
     IMPL_LOG("[win16] LocalInit(seg=%04X, start=%04X, end=%04X) ds=%04X\n",
              uSeg, uStart, uEnd, cpu->ds);
@@ -1827,14 +1888,16 @@ static void lh_free(LocalHeap *h, int i) {
     memmove(&h->size[i], &h->size[i + 1], (h->n - i - 1) * sizeof h->size[0]);
     h->n--;
 }
-void KERNEL_LOCALALLOC(CPU *cpu) {          /* (wFlags@2, wBytes@0) -> near handle */
+void KERNEL_LOCALALLOC(CPU *cpu) {
+    gdi_note("KERNEL_LOCALALLOC");          /* (wFlags@2, wBytes@0) -> near handle */
     uint16_t bytes = a16(cpu, 0), flags = a16(cpu, 2);
     LocalHeap *h = lheap(cpu);
     cpu->ax = h ? lh_alloc(cpu, h, bytes, flags & 0x40) : 0;
     IMPL_LOG("[win16] LocalAlloc(%04X, %u) -> %04X\n", flags, bytes, cpu->ax);
     ret(cpu, 4);
 }
-void KERNEL_LOCALFREE(CPU *cpu) {           /* (hMem@0) -> 0 on success */
+void KERNEL_LOCALFREE(CPU *cpu) {
+    gdi_note("KERNEL_LOCALFREE");           /* (hMem@0) -> 0 on success */
     LocalHeap *h = lheap(cpu); uint16_t m = a16(cpu, 0);
     int i = h ? lh_find(h, m) : -1;
     if (i >= 0) lh_free(h, i);
@@ -1842,11 +1905,13 @@ void KERNEL_LOCALFREE(CPU *cpu) {           /* (hMem@0) -> 0 on success */
     ret(cpu, 2);
 }
 void KERNEL_LOCALSIZE(CPU *cpu) {
+    gdi_note("KERNEL_LOCALSIZE");
     LocalHeap *h = lheap(cpu); int i = h ? lh_find(h, a16(cpu, 0)) : -1;
     cpu->ax = i >= 0 ? h->size[i] : 0;
     ret(cpu, 2);
 }
-void KERNEL_LOCALREALLOC(CPU *cpu) {        /* (hMem@4, wBytes@2, wFlags@0) */
+void KERNEL_LOCALREALLOC(CPU *cpu) {
+    gdi_note("KERNEL_LOCALREALLOC");        /* (hMem@4, wBytes@2, wFlags@0) */
     uint16_t flags = a16(cpu, 0), bytes = a16(cpu, 2), m = a16(cpu, 4);
     LocalHeap *h = lheap(cpu); int i = h ? lh_find(h, m) : -1;
     cpu->ax = 0;
@@ -1870,8 +1935,10 @@ void KERNEL_LOCALREALLOC(CPU *cpu) {        /* (hMem@4, wBytes@2, wFlags@0) */
     }
     ret(cpu, 6);
 }
-void KERNEL_LOCALLOCK(CPU *cpu)   { cpu->ax = a16(cpu, 0); ret(cpu, 2); }
-void KERNEL_LOCALUNLOCK(CPU *cpu) { cpu->ax = 0; ret(cpu, 2); }
+void KERNEL_LOCALLOCK(CPU *cpu)   {
+    gdi_note("KERNEL_LOCALLOCK"); cpu->ax = a16(cpu, 0); ret(cpu, 2); }
+void KERNEL_LOCALUNLOCK(CPU *cpu) {
+    gdi_note("KERNEL_LOCALUNLOCK"); cpu->ax = 0; ret(cpu, 2); }
 
 /* ===== KERNEL: task startup =====
  * InitTask is called once at the very start of a Win16 EXE (Borland C0, MS C
@@ -1880,6 +1947,7 @@ void KERNEL_LOCALUNLOCK(CPU *cpu) { cpu->ax = 0; ret(cpu, 2); }
  * header, as Windows returns it: MS C's crt0 adds its 256-byte slop and
  * gives up on a carry, so anything near 0xFFFF makes it exit 255. */
 void KERNEL_INITTASK(CPU *cpu) {
+    gdi_note("KERNEL_INITTASK");
     uint16_t hinst = RECOMP_AUTO_DATA_SEG;   /* fake hInstance == WAD DGROUP sel */
     /* The command line in the (fake) PSP at DGROUP:0080: length byte, text, CR.
        Empty, except for a screen saver's switch (screensaver.c). */
@@ -1904,7 +1972,8 @@ void KERNEL_INITTASK(CPU *cpu) {
 
 /* ===== KERNEL: module / version / task ===== */
 
-void KERNEL_GETWINFLAGS(CPU *cpu) {         /* DX:AX: WF_PMODE|WF_CPU486|WF_ENHANCED */
+void KERNEL_GETWINFLAGS(CPU *cpu) {
+    gdi_note("KERNEL_GETWINFLAGS");         /* DX:AX: WF_PMODE|WF_CPU486|WF_ENHANCED */
     /* 0x0429 = WF_ENHANCED(0x20) | WF_CPU486(0x08) | WF_PMODE(0x01) |
      * WF_80x87(0x0400), per Win16 WINDOWS.H (the BCC 4.5x guest's own
      * header, .vm/win31/Win/BC31/INCLUDE/WINDOWS.H: WF_80x87 0x0400,
@@ -1917,19 +1986,23 @@ void KERNEL_GETWINFLAGS(CPU *cpu) {         /* DX:AX: WF_PMODE|WF_CPU486|WF_ENHA
     ret(cpu, 0);
 }
 
-void KERNEL_GETVERSION(CPU *cpu) {          /* Windows 3.10 (AX), DOS 5.00 (DX) */
+void KERNEL_GETVERSION(CPU *cpu) {
+    gdi_note("KERNEL_GETVERSION");          /* Windows 3.10 (AX), DOS 5.00 (DX) */
     cpu->ax = 0x0A03; cpu->dx = 0x0005;
     ret(cpu, 0);
 }
 
-void KERNEL_GETCURRENTTASK(CPU *cpu) {      /* nonzero fake HTASK */
+void KERNEL_GETCURRENTTASK(CPU *cpu) {
+    gdi_note("KERNEL_GETCURRENTTASK");      /* nonzero fake HTASK */
     cpu->ax = 0x00FF;
     ret(cpu, 0);
 }
 
-void KERNEL_GETMODULEUSAGE(CPU *cpu) { cpu->ax = 1; ret(cpu, 2); }
+void KERNEL_GETMODULEUSAGE(CPU *cpu) {
+    gdi_note("KERNEL_GETMODULEUSAGE"); cpu->ax = 1; ret(cpu, 2); }
 
 void KERNEL_GETMODULEFILENAME(CPU *cpu) {
+    gdi_note("KERNEL_GETMODULEFILENAME");
     uint16_t nSize = a16(cpu, 0), off = a16(cpu, 2), seg = a16(cpu, 4);
     /* hModule is the module's DGROUP selector here; anything else (0 = the
        task) answers with the host. */
@@ -1948,6 +2021,7 @@ void KERNEL_GETMODULEFILENAME(CPU *cpu) {
 /* ===== USER: init-path window/message ===== */
 
 void USER_MESSAGEBOX(CPU *cpu) {
+    gdi_note("USER_MESSAGEBOX");
     /* args (sp+4 up): uType@0, lpCaption off@2/seg@4, lpText off@6/seg@8, hWnd@10 */
     uint16_t toff = a16(cpu, 6),  tseg = a16(cpu, 8);    /* lpText */
     uint16_t coff = a16(cpu, 2),  cseg = a16(cpu, 4);    /* lpCaption */
@@ -2002,6 +2076,7 @@ void USER_MESSAGEBOX(CPU *cpu) {
 }
 
 void USER_ENUMTASKWINDOWS(CPU *cpu) {
+    gdi_note("USER_ENUMTASKWINDOWS");
     /* Return TRUE without invoking the callback: the engine is enumerating to
      * detect an existing instance window; finding none keeps it on the normal
      * first-run path instead of the "already running" branch. */
@@ -2019,18 +2094,22 @@ uint32_t recomp_tick_ms(void) {
     return t;
 }
 
-void USER_GETTICKCOUNT(CPU *cpu) {          /* DX:AX ms, monotonic so waits end */
+void USER_GETTICKCOUNT(CPU *cpu) {
+    gdi_note("USER_GETTICKCOUNT");          /* DX:AX ms, monotonic so waits end */
     uint32_t t = recomp_tick_ms();
     cpu->ax = (uint16_t)t; cpu->dx = (uint16_t)(t >> 16);
     ret(cpu, 0);
 }
 
-void USER_GETCURRENTTIME(CPU *cpu) { USER_GETTICKCOUNT(cpu); }   /* the same clock, Win 1.x name */
+void USER_GETCURRENTTIME(CPU *cpu) {
+    gdi_note("USER_GETCURRENTTIME"); USER_GETTICKCOUNT(cpu); }   /* the same clock, Win 1.x name */
 
-void USER_MESSAGEBEEP(CPU *cpu) { cpu->ax = 1; ret(cpu, 2); }
+void USER_MESSAGEBEEP(CPU *cpu) {
+    gdi_note("USER_MESSAGEBEEP"); cpu->ax = 1; ret(cpu, 2); }
 
 /* OutputDebugString(LPCSTR): surface the engine's own debug trace. */
 void KERNEL_OUTPUTDEBUGSTRING(CPU *cpu) {
+    gdi_note("KERNEL_OUTPUTDEBUGSTRING");
     uint16_t off = a16(cpu, 0), seg = a16(cpu, 2);
     char s[256]; read_asciiz(cpu, seg, off, s, sizeof(s));
     /* The engine's own log is the best window into what it thinks it is doing,
@@ -2079,10 +2158,12 @@ void KERNEL_OUTPUTDEBUGSTRING(CPU *cpu) {
 }
 
 /* InitApp(hInstance): create the app message queue. Return nonzero on success. */
-void USER_INITAPP(CPU *cpu) { cpu->ax = 1; ret(cpu, 2); }
+void USER_INITAPP(CPU *cpu) {
+    gdi_note("USER_INITAPP"); cpu->ax = 1; ret(cpu, 2); }
 
 /* WaitEvent(hTask): yield to the event system. No-op (return). */
-void KERNEL_WAITEVENT(CPU *cpu) { cpu->ax = 0; ret(cpu, 2); }
+void KERNEL_WAITEVENT(CPU *cpu) {
+    gdi_note("KERNEL_WAITEVENT"); cpu->ax = 0; ret(cpu, 2); }
 
 /* ===== USER/GDI: window setup (sane fake handles for now) =====
  * Enough to get the host past window creation; replaced with real Win32-backed
@@ -2100,9 +2181,12 @@ static void write_rect(CPU *cpu, uint16_t seg, uint16_t off, int l, int t, int r
 }
 
 /* USER_REGISTERCLASS, USER_CREATEWINDOW: real Win32 in win32_backend.c */
-void USER_GETSYSTEMMENU(CPU *cpu)  { cpu->ax = FAKE_HANDLE; ret(cpu, 4); }
-void USER_LOADICON(CPU *cpu)       { cpu->ax = FAKE_HANDLE; ret(cpu, 6); }
-void USER_GETSYSTEMMETRICS(CPU *cpu) {     /* index@0 */
+void USER_GETSYSTEMMENU(CPU *cpu)  {
+    gdi_note("USER_GETSYSTEMMENU"); cpu->ax = FAKE_HANDLE; ret(cpu, 4); }
+void USER_LOADICON(CPU *cpu)       {
+    gdi_note("USER_LOADICON"); cpu->ax = FAKE_HANDLE; ret(cpu, 6); }
+void USER_GETSYSTEMMETRICS(CPU *cpu) {
+    gdi_note("USER_GETSYSTEMMETRICS");     /* index@0 */
     uint16_t i = a16(cpu, 0);
     int v;
     switch (i) {
@@ -2124,8 +2208,10 @@ void USER_GETSYSTEMMETRICS(CPU *cpu) {     /* index@0 */
     }
     cpu->ax = (uint16_t)v; ret(cpu, 2);
 }
-void USER_SETMESSAGEQUEUE(CPU *cpu){ cpu->ax = 1; ret(cpu, 2); }
-void KERNEL_GETWINDOWSDIRECTORY(CPU *cpu) {   /* LPSTR off@2/seg@4, UINT@0 */
+void USER_SETMESSAGEQUEUE(CPU *cpu){
+    gdi_note("USER_SETMESSAGEQUEUE"); cpu->ax = 1; ret(cpu, 2); }
+void KERNEL_GETWINDOWSDIRECTORY(CPU *cpu) {
+    gdi_note("KERNEL_GETWINDOWSDIRECTORY");   /* LPSTR off@2/seg@4, UINT@0 */
     uint16_t nSize = a16(cpu, 0), off = a16(cpu, 2), seg = a16(cpu, 4);
     const char *p = "C:\\WINDOWS";
     uint16_t i = 0;
@@ -2138,7 +2224,8 @@ int w32_client_rect(uint16_t g, RECT *r);    /* win32_backend.c: RecompGame.real
 int w32_window_rect(uint16_t g, RECT *r);
 int w32_client_to_screen(uint16_t g, POINT *p);
 
-void USER_GETWINDOWRECT(CPU *cpu) {        /* HWND@4, LPRECT off@0/seg@2 */
+void USER_GETWINDOWRECT(CPU *cpu) {
+    gdi_note("USER_GETWINDOWRECT");        /* HWND@4, LPRECT off@0/seg@2 */
     RECT r = { 0, 0, 640, 480 };
     if (recomp_game.real_windows) w32_window_rect(a16(cpu, 4), &r);
     write_rect(cpu, a16(cpu, 2), a16(cpu, 0), r.left, r.top, r.right, r.bottom);
@@ -2152,7 +2239,8 @@ void USER_GETWINDOWRECT(CPU *cpu) {        /* HWND@4, LPRECT off@0/seg@2 */
  * playpen window's DC (see win32_backend.c), so the window's client area IS the
  * engine's screen. GetClientRect reports 0,0,640,480 for the same reason. All
  * three have to agree or the pet's background is fetched from the wrong place. */
-void USER_OFFSETRECT(CPU *cpu) {           /* (lpRect@4/6, dx@2, dy@0) */
+void USER_OFFSETRECT(CPU *cpu) {
+    gdi_note("USER_OFFSETRECT");           /* (lpRect@4/6, dx@2, dy@0) */
     uint16_t off = a16(cpu, 4), seg = a16(cpu, 6);
     int dx = (int16_t)a16(cpu, 2), dy = (int16_t)a16(cpu, 0);
     if (seg) {
@@ -2166,7 +2254,8 @@ void USER_OFFSETRECT(CPU *cpu) {           /* (lpRect@4/6, dx@2, dy@0) */
     ret(cpu, 8);
 }
 
-void USER_INFLATERECT(CPU *cpu) {          /* (lpRect@4/6, dx@2, dy@0) */
+void USER_INFLATERECT(CPU *cpu) {
+    gdi_note("USER_INFLATERECT");          /* (lpRect@4/6, dx@2, dy@0) */
     uint16_t off = a16(cpu, 4), seg = a16(cpu, 6);
     int dx = (int16_t)a16(cpu, 2), dy = (int16_t)a16(cpu, 0);
     if (seg) {
@@ -2180,7 +2269,8 @@ void USER_INFLATERECT(CPU *cpu) {          /* (lpRect@4/6, dx@2, dy@0) */
     ret(cpu, 8);
 }
 
-void USER_CLIENTTOSCREEN(CPU *cpu) {       /* (hwnd@4, lpPoint@0/2): identity, or real_windows */
+void USER_CLIENTTOSCREEN(CPU *cpu) {
+    gdi_note("USER_CLIENTTOSCREEN");       /* (hwnd@4, lpPoint@0/2): identity, or real_windows */
     if (recomp_game.real_windows) {
         uint16_t po = a16(cpu, 0), ps = a16(cpu, 2);
         POINT p = { (int16_t)mem_read16(cpu, ps, po), (int16_t)mem_read16(cpu, ps, (uint16_t)(po + 2)) };
@@ -2193,14 +2283,16 @@ void USER_CLIENTTOSCREEN(CPU *cpu) {       /* (hwnd@4, lpPoint@0/2): identity, o
     ret(cpu, 6);
 }
 
-void USER_GETCLIENTRECT(CPU *cpu) {        /* (hwnd@4, lpRect@0/2) */
+void USER_GETCLIENTRECT(CPU *cpu) {
+    gdi_note("USER_GETCLIENTRECT");        /* (hwnd@4, lpRect@0/2) */
     RECT r = { 0, 0, 640, 480 };
     if (recomp_game.real_windows) w32_client_rect(a16(cpu, 4), &r);
     write_rect(cpu, a16(cpu, 2), a16(cpu, 0), r.left, r.top, r.right, r.bottom);
     cpu->ax = 1; ret(cpu, 6);
 }
 
-void GDI_GETDEVICECAPS(CPU *cpu) {         /* HDC@2, index@0 */
+void GDI_GETDEVICECAPS(CPU *cpu) {
+    gdi_note("GDI_GETDEVICECAPS");         /* HDC@2, index@0 */
     uint16_t idx = a16(cpu, 0);
     int v = 0;
     switch (idx) {
@@ -2215,14 +2307,21 @@ void GDI_GETDEVICECAPS(CPU *cpu) {         /* HDC@2, index@0 */
     }
     cpu->ax = (uint16_t)v; ret(cpu, 4);
 }
-void GDI_CREATEIC(CPU *cpu)         { cpu->ax = FAKE_HDC; ret(cpu, 16); }
+void GDI_CREATEIC(CPU *cpu)         {
+    gdi_note("GDI_CREATEIC"); cpu->ax = FAKE_HDC; ret(cpu, 16); }
 
-void CTL3DV2_CTL3DREGISTER(CPU *cpu)       { cpu->ax = 1; ret(cpu, 2); }
-void CTL3DV2_CTL3DAUTOSUBCLASS(CPU *cpu)   { cpu->ax = 1; ret(cpu, 2); }
-void CTL3DV2_CTL3DUNREGISTER(CPU *cpu)      { ret(cpu, 2); }
-void CTL3DV2_CTL3DCOLORCHANGE(CPU *cpu)     { ret(cpu, 0); }
-void CTL3DV2_CTL3DSUBCLASSDLG(CPU *cpu)     { cpu->ax = 1; ret(cpu, 4); }
-void CTL3DV2_CTL3DUNSUBCLASSDLG(CPU *cpu)   { cpu->ax = 1; ret(cpu, 2); }
+void CTL3DV2_CTL3DREGISTER(CPU *cpu)       {
+    gdi_note("CTL3DV2_CTL3DREGISTER"); cpu->ax = 1; ret(cpu, 2); }
+void CTL3DV2_CTL3DAUTOSUBCLASS(CPU *cpu)   {
+    gdi_note("CTL3DV2_CTL3DAUTOSUBCLASS"); cpu->ax = 1; ret(cpu, 2); }
+void CTL3DV2_CTL3DUNREGISTER(CPU *cpu)      {
+    gdi_note("CTL3DV2_CTL3DUNREGISTER"); ret(cpu, 2); }
+void CTL3DV2_CTL3DCOLORCHANGE(CPU *cpu)     {
+    gdi_note("CTL3DV2_CTL3DCOLORCHANGE"); ret(cpu, 0); }
+void CTL3DV2_CTL3DSUBCLASSDLG(CPU *cpu)     {
+    gdi_note("CTL3DV2_CTL3DSUBCLASSDLG"); cpu->ax = 1; ret(cpu, 4); }
+void CTL3DV2_CTL3DUNSUBCLASSDLG(CPU *cpu)   {
+    gdi_note("CTL3DV2_CTL3DUNSUBCLASSDLG"); cpu->ax = 1; ret(cpu, 2); }
 
 /* ===== INT 21h (DOS services occasionally used by the Borland startup) ===== */
 
@@ -2403,11 +2502,13 @@ static int odd_egg_profile_file(const char *guestpath, char *host, int hostsz) {
  * (AX=0, the Borland convention) and purge the far-call's arguments. Returning
  * an error here makes the RTL think the coprocessor is absent. */
 void WIN87EM___FPMATH(CPU *cpu) {
+    gdi_note("WIN87EM___FPMATH");
     cpu->ax = 0;
     cpu->sp += 4;
 }
 
 void MMSYSTEM_WAVEOUTGETDEVCAPS(CPU *cpu) {
+    gdi_note("MMSYSTEM_WAVEOUTGETDEVCAPS");
     uint16_t cb  = a16(cpu, 0);
     uint16_t off = a16(cpu, 2), seg = a16(cpu, 4);
     uint16_t dev = a16(cpu, 6);
@@ -2425,6 +2526,7 @@ void MMSYSTEM_WAVEOUTGETDEVCAPS(CPU *cpu) {
 }
 
 void MMSYSTEM_SNDPLAYSOUND(CPU *cpu) {
+    gdi_note("MMSYSTEM_SNDPLAYSOUND");
     uint16_t flags = a16(cpu, 0);
     uint16_t off = a16(cpu, 2), seg = a16(cpu, 4);
     int ok = 0;
@@ -2616,6 +2718,7 @@ void dos_int21(CPU *cpu) {
             IMPL_LOG("[INT21] open -> handle %u (%s)\n", cpu->ax, host);
         } else {
             if (f) fclose(f);
+            if (getenv("ODD_TRACE_DOSOPEN")) fprintf(stderr, "[dosopen FAIL] %s -> %s\n", g_last_dos_path, host);
             cpu->ax = 0x02; cpu->flags |= FLAG_CF;
             /* A data file the engine cannot open is never harmless -- it ends
                up as a null object several layers later. Say so, once each. */
@@ -2716,6 +2819,9 @@ void dos_int21(CPU *cpu) {
             for (int k = 0; k < 12; k++) nm[k] = (char)mem_read8(cpu, g_dta_seg, (uint16_t)(g_dta_off + 30 + k));
             fprintf(stderr, "[int21] FindFirst %s mask=%02X -> %s first='%s'\n", host, cpu->cl, (cpu->flags & FLAG_CF) ? "none" : "found", nm);
         }
+        if (getenv("ODD_RING_ON_TEXTURES") && strstr(host, "textures")) {
+            static int once; if (!once++) { extern void dump_fn_ring(int); dump_fn_ring(60); }
+        }
         /* 4Fh needs the mask; keep it where it can find it */
         mem_write8(cpu, g_dta_seg, (uint16_t)(g_dta_off + 2), want[slot]);
         break;
@@ -2737,8 +2843,10 @@ void dos_int21(CPU *cpu) {
         }
         break;
     }
-    case 0x3C:                             /* create (read-only env) */
-    case 0x40:                             /* write (read-only env) */
+    case 0x3C:                             /* create */
+    case 0x40:                             /* write */
+        if (getenv("ODD_TRACE_DOSWRITE")) fprintf(stderr, "[doswrite] ah=%02X ds:dx=%04X:%04X bx=%u cx=%u\n",
+            cpu->ah, cpu->ds, cpu->dx, cpu->bx, cpu->cx);
         cpu->ax = 0x05; cpu->flags |= FLAG_CF;
         break;
     default:
@@ -2827,6 +2935,7 @@ static void ini_check_selectors(CPU *cpu, const char *who,
  * Win16 args (PASCAL, last pushed at offset 0):
  *   lpFileName@0(4) lpString@4(4) lpKeyName@8(4) lpAppName@12(4) */
 void KERNEL_WRITEPRIVATEPROFILESTRING(CPU *cpu) {
+    gdi_note("KERNEL_WRITEPRIVATEPROFILESTRING");
     uint16_t fnoff = a16(cpu, 0),  fnseg = a16(cpu, 2);
     uint16_t vloff = a16(cpu, 4),  vlseg = a16(cpu, 6);
     uint16_t kyoff = a16(cpu, 8),  kyseg = a16(cpu, 10);
@@ -2865,6 +2974,7 @@ void KERNEL_WRITEPRIVATEPROFILESTRING(CPU *cpu) {
 }
 
 void KERNEL_GETPRIVATEPROFILESTRING(CPU *cpu) {
+    gdi_note("KERNEL_GETPRIVATEPROFILESTRING");
     /* (lpAppName, lpKeyName, lpDefault, lpReturnedString, nSize, lpFileName) */
     uint16_t fnoff = a16(cpu, 0),  fnseg = a16(cpu, 2);
     uint16_t nsize = a16(cpu, 4);
@@ -2916,6 +3026,7 @@ void KERNEL_GETPRIVATEPROFILESTRING(CPU *cpu) {
 }
 
 void KERNEL_GETPRIVATEPROFILEINT(CPU *cpu) {
+    gdi_note("KERNEL_GETPRIVATEPROFILEINT");
     /* (lpAppName, lpKeyName, nDefault, lpFileName) */
     uint16_t fnoff = a16(cpu, 0), fnseg = a16(cpu, 2);
     uint16_t ndef  = a16(cpu, 4);
@@ -3012,7 +3123,8 @@ static uint16_t format16(CPU *cpu, uint16_t oseg, uint16_t ooff,
 #undef a32
 }
 
-void USER__WSPRINTF(CPU *cpu) {            /* cdecl (lpOut, lpFmt, ...): caller cleans */
+void USER__WSPRINTF(CPU *cpu) {
+    gdi_note("USER__WSPRINTF");            /* cdecl (lpOut, lpFmt, ...): caller cleans */
     cpu->ax = format16(cpu, a16(cpu, 2), a16(cpu, 0), a16(cpu, 6), a16(cpu, 4),
                        cpu->ss, (uint16_t)(cpu->sp + 4 + 8));
     ret(cpu, 0);
@@ -3021,6 +3133,7 @@ void USER__WSPRINTF(CPU *cpu) {            /* cdecl (lpOut, lpFmt, ...): caller 
 /* wvsprintf(lpOut@8/10, lpFmt@4/6, lpArgs@0/2): PASCAL, the arguments behind
  * a far pointer. SimAnt formats its fatal-error text through it. */
 void USER_WVSPRINTF(CPU *cpu) {
+    gdi_note("USER_WVSPRINTF");
     cpu->ax = format16(cpu, a16(cpu, 10), a16(cpu, 8), a16(cpu, 6), a16(cpu, 4),
                        a16(cpu, 2), a16(cpu, 0));
     ret(cpu, 12);
@@ -3116,6 +3229,7 @@ static uint16_t lopen_host(const char *guest, const char *mode) {
 }
 
 void KERNEL_OPENFILE(CPU *cpu) {
+    gdi_note("KERNEL_OPENFILE");
     /* OpenFile(lpFileName, lpReOpenBuff, wStyle); OF_EXIST(0x4000) only probes. */
     uint16_t style = a16(cpu, 0);
     uint16_t boff  = a16(cpu, 2), bseg = a16(cpu, 4);
@@ -3144,17 +3258,20 @@ void KERNEL_OPENFILE(CPU *cpu) {
     ret(cpu, 10);
 }
 
-void KERNEL__LOPEN(CPU *cpu) {              /* _lopen(lpPathName, iReadWrite) */
+void KERNEL__LOPEN(CPU *cpu) {
+    gdi_note("KERNEL__LOPEN");              /* _lopen(lpPathName, iReadWrite) */
     uint16_t rw   = a16(cpu, 0);
     uint16_t noff = a16(cpu, 2), nseg = a16(cpu, 4);
     char name[192]; read_asciiz(cpu, nseg, noff, name, sizeof name);
-    if (getenv("ODD_TRACE_LOPEN")) fprintf(stderr, "[lopen] '%s' rw=%d\n", name, rw);
+    if (getenv("ODD_TRACE_LOPEN")) fprintf(stderr, "[lopen] '%s' rw=%d ret=%04X:%04X\n", name, rw,
+        mem_read16(cpu, cpu->ss, (uint16_t)(cpu->sp + 2)), mem_read16(cpu, cpu->ss, cpu->sp));
     cpu->ax = lopen_host(name, (rw & 3) ? "r+b" : "rb");
     if (getenv("ODD_TRACE_LOPEN")) fprintf(stderr, "[lopen]   -> %04X\n", cpu->ax);
     ret(cpu, 6);
 }
 
-void KERNEL__LCREAT(CPU *cpu) {             /* _lcreat(lpPathName, iAttribute) */
+void KERNEL__LCREAT(CPU *cpu) {
+    gdi_note("KERNEL__LCREAT");             /* _lcreat(lpPathName, iAttribute) */
     uint16_t noff = a16(cpu, 2), nseg = a16(cpu, 4);
     char name[192]; read_asciiz(cpu, nseg, noff, name, sizeof name);
     if (getenv("ODD_TRACE_CREAT")) fprintf(stderr, "[lcreat] '%s'\n", name);
@@ -3180,7 +3297,8 @@ void KERNEL__LCREAT(CPU *cpu) {             /* _lcreat(lpPathName, iAttribute) *
     ret(cpu, 6);
 }
 
-void KERNEL__LREAD(CPU *cpu) {              /* _lread(hFile, lpBuffer, wBytes) */
+void KERNEL__LREAD(CPU *cpu) {
+    gdi_note("KERNEL__LREAD");              /* _lread(hFile, lpBuffer, wBytes) */
     uint16_t n    = a16(cpu, 0);
     uint16_t boff = a16(cpu, 2), bseg = a16(cpu, 4);
     uint16_t h    = a16(cpu, 6);
@@ -3207,6 +3325,7 @@ void KERNEL__LREAD(CPU *cpu) {              /* _lread(hFile, lpBuffer, wBytes) *
  * huge buffer. The buffer's tiles sit over one flat range (cpu_alloc_selector),
  * so the read lands at sel_base[sel] + off contiguously. */
 void KERNEL__HREAD(CPU *cpu) {
+    gdi_note("KERNEL__HREAD");
     uint32_t n    = a16(cpu, 0) | ((uint32_t)a16(cpu, 2) << 16);
     uint16_t boff = a16(cpu, 4), bseg = a16(cpu, 6);
     uint16_t h    = a16(cpu, 8);
@@ -3222,7 +3341,8 @@ void KERNEL__HREAD(CPU *cpu) {
     ret(cpu, 10);
 }
 
-void KERNEL__LWRITE(CPU *cpu) {             /* _lwrite(hFile, lpBuffer, wBytes) */
+void KERNEL__LWRITE(CPU *cpu) {
+    gdi_note("KERNEL__LWRITE");             /* _lwrite(hFile, lpBuffer, wBytes) */
     uint16_t n = a16(cpu, 0), boff = a16(cpu, 2), bseg = a16(cpu, 4);
     FILE *f = lfile(a16(cpu, 6));
     if (f) { uint16_t i = 0;
@@ -3232,7 +3352,8 @@ void KERNEL__LWRITE(CPU *cpu) {             /* _lwrite(hFile, lpBuffer, wBytes) 
     ret(cpu, 8);
 }
 
-void KERNEL__LCLOSE(CPU *cpu) {             /* _lclose(hFile) */
+void KERNEL__LCLOSE(CPU *cpu) {
+    gdi_note("KERNEL__LCLOSE");             /* _lclose(hFile) */
     uint16_t h = a16(cpu, 0);
     FILE *f = lfile(h);
     if (f) { fclose(f); g_dosfiles[h - 5] = NULL; }
@@ -3240,7 +3361,8 @@ void KERNEL__LCLOSE(CPU *cpu) {             /* _lclose(hFile) */
     ret(cpu, 2);
 }
 
-void KERNEL__LLSEEK(CPU *cpu) {             /* _llseek(hFile, lOffset, iOrigin) */
+void KERNEL__LLSEEK(CPU *cpu) {
+    gdi_note("KERNEL__LLSEEK");             /* _llseek(hFile, lOffset, iOrigin) */
     uint16_t origin = a16(cpu, 0);
     int32_t  off    = (int32_t)a32(cpu, 2);
     uint16_t h      = a16(cpu, 6);
@@ -3260,6 +3382,7 @@ void KERNEL__LLSEEK(CPU *cpu) {             /* _llseek(hFile, lOffset, iOrigin) 
  * every allocation. Describe the block for real: a handle IS a selector here, so
  * everything the caller needs is already in the allocator's tables. */
 void TOOLHELP_GLOBALENTRYHANDLE(CPU *cpu) {
+    gdi_note("TOOLHELP_GLOBALENTRYHANDLE");
     /* GlobalEntryHandle(lpGlobalEntry, hItem) */
     uint16_t h    = a16(cpu, 0);
     uint16_t eoff = a16(cpu, 2), eseg = a16(cpu, 4);
@@ -3288,7 +3411,8 @@ void TOOLHELP_GLOBALENTRYHANDLE(CPU *cpu) {
 
 /* ==== KERNEL shims first needed by Dogz and Oddballz ==== */
 
-void KERNEL_LSTRLEN(CPU *cpu) {             /* lstrlen(lpString@0/2) */
+void KERNEL_LSTRLEN(CPU *cpu) {
+    gdi_note("KERNEL_LSTRLEN");             /* lstrlen(lpString@0/2) */
     uint16_t o = a16(cpu, 0), s = a16(cpu, 2);
     uint16_t n = 0;
     if (s) while (n < 0xFFFF && mem_read8(cpu, s, (uint16_t)(o + n))) n++;
@@ -3299,6 +3423,7 @@ void KERNEL_LSTRLEN(CPU *cpu) {             /* lstrlen(lpString@0/2) */
 /* hmemcpy(hpvDest@8/10, hpvSource@4/6, cbCopy@0/2): huge pointers, so a copy
    can cross 64 KB; the tiles of a huge block are one flat range. */
 void KERNEL_HMEMCPY(CPU *cpu) {
+    gdi_note("KERNEL_HMEMCPY");
     uint32_t n = a16(cpu, 0) | ((uint32_t)a16(cpu, 2) << 16);
     uint32_t src = cpu->sel_base[a16(cpu, 6)] + a16(cpu, 4);
     uint32_t dst = cpu->sel_base[a16(cpu, 10)] + a16(cpu, 8);
@@ -3312,6 +3437,7 @@ void KERNEL_HMEMCPY(CPU *cpu) {
    only checks for non-zero -- or feeds the result to GetProcAddress, which
    then reports "not lifted" -- carries on. */
 void KERNEL_GETMODULEHANDLE(CPU *cpu) {
+    gdi_note("KERNEL_GETMODULEHANDLE");
     uint16_t o = a16(cpu, 0), s = a16(cpu, 2);
     char name[64] = "";
     if (s) read_asciiz(cpu, s, o, name, sizeof name);
@@ -3332,12 +3458,15 @@ void KERNEL_GETMODULEHANDLE(CPU *cpu) {
     ret(cpu, 4);
 }
 
-void KERNEL_SETERRORMODE(CPU *cpu) { cpu->ax = 0; ret(cpu, 2); }   /* previous mode */
-void KERNEL_DEBUGBREAK(CPU *cpu)   { ret(cpu, 0); }
+void KERNEL_SETERRORMODE(CPU *cpu) {
+    gdi_note("KERNEL_SETERRORMODE"); cpu->ax = 0; ret(cpu, 2); }   /* previous mode */
+void KERNEL_DEBUGBREAK(CPU *cpu)   {
+    gdi_note("KERNEL_DEBUGBREAK"); ret(cpu, 0); }
 
 /* GetDOSEnvironment() -> far pointer to "VAR=value\0...\0\0". An empty block:
    nothing the recomp runs reads a variable it would miss. */
 void KERNEL_GETDOSENVIRONMENT(CPU *cpu) {
+    gdi_note("KERNEL_GETDOSENVIRONMENT");
     static uint16_t env;
     if (!env) env = galloc(cpu, 16);        /* zeroed: an empty environment */
     cpu->dx = env; cpu->ax = 0;
@@ -3349,22 +3478,27 @@ void KERNEL_GETDOSENVIRONMENT(CPU *cpu) {
 /* GlobalDosAlloc(dwBytes@0/2) -> DWORD: real-mode paragraph (hi) and
    selector (lo). There is no real mode here; both halves name the block. */
 void KERNEL_GLOBALDOSALLOC(CPU *cpu) {
+    gdi_note("KERNEL_GLOBALDOSALLOC");
     uint32_t n = a16(cpu, 0) | ((uint32_t)a16(cpu, 2) << 16);
     uint16_t s = galloc(cpu, n);
     cpu->ax = s; cpu->dx = s;
     ret(cpu, 4);
 }
-void KERNEL_GLOBALDOSFREE(CPU *cpu) { cpu->ax = 0; ret(cpu, 2); }
+void KERNEL_GLOBALDOSFREE(CPU *cpu) {
+    gdi_note("KERNEL_GLOBALDOSFREE"); cpu->ax = 0; ret(cpu, 2); }
 
 /* WinExec(lpCmdLine@2/4, nCmdShow@0): nothing else can run; 2 = file not found. */
-void KERNEL_WINEXEC(CPU *cpu) { cpu->ax = 2; ret(cpu, 6); }
+void KERNEL_WINEXEC(CPU *cpu) {
+    gdi_note("KERNEL_WINEXEC"); cpu->ax = 2; ret(cpu, 6); }
 
 /* _hwrite(hFile@8, lpBuffer@4/6, lBytes@0/2): as _lwrite, a read-only bring-up
    reports the whole count written. */
-void KERNEL__HWRITE(CPU *cpu) { cpu->ax = a16(cpu, 0); cpu->dx = a16(cpu, 2); ret(cpu, 10); }
+void KERNEL__HWRITE(CPU *cpu) {
+    gdi_note("KERNEL__HWRITE"); cpu->ax = a16(cpu, 0); cpu->dx = a16(cpu, 2); ret(cpu, 10); }
 
 /* TimerCount(lpti@0/2): TIMERINFO { DWORD dwSize, dwmsSinceStart, dwmsThisVM }. */
 void TOOLHELP_TIMERCOUNT(CPU *cpu) {
+    gdi_note("TOOLHELP_TIMERCOUNT");
     uint16_t o = a16(cpu, 0), s = a16(cpu, 2);
     DWORD t = GetTickCount();
     if (s) {
@@ -3379,13 +3513,15 @@ void TOOLHELP_TIMERCOUNT(CPU *cpu) {
 
 /* The registry (SHELL.DLL). Oddballz registers its file types on every start;
    there is nothing to register them with, and success lets it move on. */
-void SHELL_REGCREATEKEY(CPU *cpu) {         /* (hKey@8/10, lpSubKey@4/6, phkResult@0/2) */
+void SHELL_REGCREATEKEY(CPU *cpu) {
+    gdi_note("SHELL_REGCREATEKEY");         /* (hKey@8/10, lpSubKey@4/6, phkResult@0/2) */
     uint16_t o = a16(cpu, 0), s = a16(cpu, 2);
     if (s) { mem_write16(cpu, s, o, 0x0100); mem_write16(cpu, s, (uint16_t)(o + 2), 0); }
     cpu->ax = 0; cpu->dx = 0;               /* ERROR_SUCCESS */
     ret(cpu, 12);
 }
-void SHELL_REGSETVALUE(CPU *cpu) { cpu->ax = 0; cpu->dx = 0; ret(cpu, 20); }
+void SHELL_REGSETVALUE(CPU *cpu) {
+    gdi_note("SHELL_REGSETVALUE"); cpu->ax = 0; cpu->dx = 0; ret(cpu, 20); }
 
 /* ===== KERNEL: WIN.INI, strings, memory flags =====
  * SimAnt keeps its ribbon's user-button choices in WIN.INI [SimAnt]:
@@ -3393,7 +3529,8 @@ void SHELL_REGSETVALUE(CPU *cpu) { cpu->ax = 0; cpu->dx = 0; ret(cpu, 20); }
  * every button became type 0, and the row showed one icon eight times. WIN.INI
  * is served the way a NULL lpFileName is for the private-profile calls, and
  * writes go to RECOMP_DATA_DIR, never the host's own WIN.INI. */
-void KERNEL_GETPROFILEINT(CPU *cpu) {      /* (lpAppName@6/8, lpKeyName@2/4, nDefault@0) */
+void KERNEL_GETPROFILEINT(CPU *cpu) {
+    gdi_note("KERNEL_GETPROFILEINT");      /* (lpAppName@6/8, lpKeyName@2/4, nDefault@0) */
     char app[128] = "", key[128] = "", host[320];
     read_asciiz(cpu, a16(cpu, 8), a16(cpu, 6), app, sizeof app);
     read_asciiz(cpu, a16(cpu, 4), a16(cpu, 2), key, sizeof key);
@@ -3405,7 +3542,8 @@ void KERNEL_GETPROFILEINT(CPU *cpu) {      /* (lpAppName@6/8, lpKeyName@2/4, nDe
     ret(cpu, 10);
 }
 
-void KERNEL_WRITEPROFILESTRING(CPU *cpu) { /* (lpAppName@8/10, lpKeyName@4/6, lpString@0/2) */
+void KERNEL_WRITEPROFILESTRING(CPU *cpu) {
+    gdi_note("KERNEL_WRITEPROFILESTRING"); /* (lpAppName@8/10, lpKeyName@4/6, lpString@0/2) */
     char app[128] = "", key[128] = "", val[512] = "", host[320];
     uint16_t kseg = a16(cpu, 6), vseg = a16(cpu, 2);
     read_asciiz(cpu, a16(cpu, 10), a16(cpu, 8), app, sizeof app);
@@ -3428,10 +3566,13 @@ static void lstr_copy(CPU *cpu, int append) {
     cpu->ax = doff; cpu->dx = dseg;
     ret(cpu, 8);
 }
-void KERNEL_LSTRCPY(CPU *cpu) { lstr_copy(cpu, 0); }
-void KERNEL_LSTRCAT(CPU *cpu) { lstr_copy(cpu, 1); }
+void KERNEL_LSTRCPY(CPU *cpu) {
+    gdi_note("KERNEL_LSTRCPY"); lstr_copy(cpu, 0); }
+void KERNEL_LSTRCAT(CPU *cpu) {
+    gdi_note("KERNEL_LSTRCAT"); lstr_copy(cpu, 1); }
 
-void KERNEL_GETSYSTEMDIRECTORY(CPU *cpu) { /* (lpBuffer@2/4, uSize@0) -> length */
+void KERNEL_GETSYSTEMDIRECTORY(CPU *cpu) {
+    gdi_note("KERNEL_GETSYSTEMDIRECTORY"); /* (lpBuffer@2/4, uSize@0) -> length */
     static const char dir[] = "C:\\WINDOWS\\SYSTEM";
     uint16_t off = a16(cpu, 2), seg = a16(cpu, 4), n = a16(cpu, 0);
     if (n > sizeof dir)
@@ -3441,8 +3582,10 @@ void KERNEL_GETSYSTEMDIRECTORY(CPU *cpu) { /* (lpBuffer@2/4, uSize@0) -> length 
 }
 
 /* Nothing is ever discarded or moved here, so no handle is discardable. */
-void KERNEL_GLOBALFLAGS(CPU *cpu)     { cpu->ax = 0; ret(cpu, 2); }
-void KERNEL_GLOBALLRUNEWEST(CPU *cpu) { cpu->ax = a16(cpu, 0); ret(cpu, 2); }
+void KERNEL_GLOBALFLAGS(CPU *cpu)     {
+    gdi_note("KERNEL_GLOBALFLAGS"); cpu->ax = 0; ret(cpu, 2); }
+void KERNEL_GLOBALLRUNEWEST(CPU *cpu) {
+    gdi_note("KERNEL_GLOBALLRUNEWEST"); cpu->ax = a16(cpu, 0); ret(cpu, 2); }
 
 /* AddFontResource(lpFilename@0/2): SimAnt ships its own FONTRES.FON. Added
  * privately, so the font lives only as long as the game. A null selector is a
@@ -3460,7 +3603,9 @@ static void font_resource(CPU *cpu, int add) {
     }
     ret(cpu, 4);
 }
-void GDI_ADDFONTRESOURCE(CPU *cpu)    { font_resource(cpu, 1); }
-void GDI_REMOVEFONTRESOURCE(CPU *cpu) { font_resource(cpu, 0); }
+void GDI_ADDFONTRESOURCE(CPU *cpu)    {
+    gdi_note("GDI_ADDFONTRESOURCE"); font_resource(cpu, 1); }
+void GDI_REMOVEFONTRESOURCE(CPU *cpu) {
+    gdi_note("GDI_REMOVEFONTRESOURCE"); font_resource(cpu, 0); }
 
 int recomp_map_guest_path(const char *g, char *host, int hostsz) { return map_guest_path(g, host, hostsz); }
