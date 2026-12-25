@@ -549,6 +549,22 @@ uint16_t ne_find_resource(uint16_t hinst, int type_int, const char *type_str,
     return h;
 }
 
+/* Any loaded module, regardless of resource_fallback: the host itself looks
+ * up game-level data by resource name (the game's palette script). */
+uint16_t ne_find_resource_any(int type_int, const char *type_str,
+                              int name_int, const char *name_str) {
+    ne_init();
+    if (type_int < 0 && type_str && type_str[0] == '#') { type_int = atoi(type_str + 1); type_str = NULL; }
+    if (name_int < 0 && name_str && name_str[0] == '#') { name_int = atoi(name_str + 1); name_str = NULL; }
+    if (name_int >= 0) name_str = NULL;
+    if (type_int >= 0) type_str = NULL;
+    for (int j = 0; j < g_nmods; j++) {
+        uint16_t h = find_tagged(&g_mods[j], type_int, type_str, name_int, name_str);
+        if (h) return h;
+    }
+    return 0;
+}
+
 int ne_resource_file(uint16_t hrsrc, char *path, int pathsz, uint32_t *off) {
     if (hrsrc == 0 || hrsrc > g_nfound) return 0;
     snprintf(path, pathsz, "%s", g_found[hrsrc - 1].m->path);

@@ -417,6 +417,10 @@ void KERNEL_ACCESSRESOURCE(CPU *cpu) {
     FILE *f = ne_resource_file(hrsrc, path, sizeof path, &off) ? fopen(path, "rb") : NULL;
     if (f && fseek(f, (long)off, SEEK_SET) != 0) { fclose(f); f = NULL; }
     cpu->ax = f ? lfile_add(f) : 0xFFFF;    /* HFILE_ERROR */
+    if (getenv("ODD_TRACE_RESREAD") && f) {
+        uint32_t rl = 0; ne_resource_bytes(hrsrc, &rl);
+        fprintf(stderr, "[resread] open %s off=%u len=%u -> h=%u\n", path, off, rl, cpu->ax);
+    }
     ret(cpu, 4);
 }
 
@@ -659,20 +663,79 @@ static int g_npal;
 static uint8_t g_game_pal[256 * 3];
 static int     g_game_pal_ok = -1;          /* -1 = not tried */
 
-static int game_palette(void) {
-    if (g_game_pal_ok >= 0) return g_game_pal_ok;
-    g_game_pal_ok = 0;
-    if (!recomp_game.palette_type) return 0;
-    uint16_t hr = ne_find_resource(0, recomp_game.palette_type, NULL, recomp_game.palette_id, NULL);
-    uint32_t len = 0;
-    const uint8_t *p = hr ? ne_resource_bytes(hr, &len) : NULL;
-    if (p && len >= 256 * 3) {
-        memcpy(g_game_pal, p, 256 * 3);
-        g_game_pal_ok = 1;
-        fprintf(stderr, "[%s] using the game's own palette (resource %04X/%u)\n",
-                recomp_game.title, recomp_game.palette_type, recomp_game.palette_id);
+/* Oddballz ships its palette as the out/pal text script, not a raw table:
+ *   PAL BEGIN
+ *     '00 03 00 00'      <- byte count (768) as the first triple
+ *     '00 00 00 00'      <- index 0: R G B flags
+ *     '80 00 00 00'      <- index 1
+ *     ...
+ * 256 entries. The engine parses this itself for its logical palette, but it
+ * also seeds its shade table from GetSystemPaletteEntries; with the synthetic
+ * VGA cube underneath, every ball came out the wrong colour. Serve the same
+ * colours as the system palette. */
+static int palette_from_script(const uint8_t *p, uint32_t len) {
+    uint32_t i = 0; int seen = 0;
+    for (; i + 8 < len; i++)
+        if (p[i] == 'P' && !memcmp(p + i, "PAL BEGIN", 9)) break;
+    if (i + 8 >= len) return 0;
+    i += 9;
+    for (int n = 0; n < 257 && i + 8 < len; n++) {
+        while (i < len && p[i] != '\'') i++;
+        if (i + 8 >= len) break;
+        i++;
+        unsigned r = 0, g = 0, b = 0;
+        int k = 0;
+        for (; i < len && k < 3; k++) {
+            while (i < len && p[i] == ' ') i++;
+            unsigned v = 0; int d = 0;
+            while (i < len && p[i] != ' ' && p[i] != '\'' && d < 2) {
+                uint8_t c = p[i++];
+                v <<= 4;
+                if (c >= '0' && c <= '9') v |= (unsigned)(c - '0');
+                else if (c >= 'A' && c <= 'F') v |= (unsigned)(c - 'A' + 10);
+                else if (c >= 'a' && c <= 'f') v |= (unsigned)(c - 'a' + 10);
+                d++;
+            }
+            if (k == 0) r = v; else if (k == 1) g = v; else b = v;
+        }
+        while (i < len && p[i] != '\'') i++;
+        if (i < len) i++;
+        int idx = seen++;                      /* 0 is the byte-count header */
+        if (idx > 0 && idx <= 256) {
+            g_game_pal[(idx - 1) * 3 + 0] = (uint8_t)r;
+            g_game_pal[(idx - 1) * 3 + 1] = (uint8_t)g;
+            g_game_pal[(idx - 1) * 3 + 2] = (uint8_t)b;
+        }
     }
-    return g_game_pal_ok;
+    return seen >= 256;
+}
+
+static int game_palette(void) {
+    if (g_game_pal_ok > 0) return 1;
+    if (recomp_game.palette_type) {
+        uint16_t hr = ne_find_resource(0, recomp_game.palette_type, NULL, recomp_game.palette_id, NULL);
+        uint32_t len = 0;
+        const uint8_t *p = hr ? ne_resource_bytes(hr, &len) : NULL;
+        if (p && len >= 256 * 3) {
+            memcpy(g_game_pal, p, 256 * 3);
+            g_game_pal_ok = 1;
+            fprintf(stderr, "[%s] using the game's own palette (resource %04X/%u)\n",
+                    recomp_game.title, recomp_game.palette_type, recomp_game.palette_id);
+            return 1;
+        }
+    }
+    {
+        uint16_t hr = ne_find_resource_any(-1, "out", -1, "pal");
+        uint32_t len = 0;
+        const uint8_t *p = hr ? ne_resource_bytes(hr, &len) : NULL;
+        if (p && palette_from_script(p, len)) {
+            g_game_pal_ok = 1;
+            fprintf(stderr, "[%s] using the game's out/pal script as the system palette\n",
+                    recomp_game.title);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static void sys_palette_entry(unsigned i, uint8_t *r, uint8_t *g, uint8_t *b) {
@@ -3338,6 +3401,7 @@ void KERNEL__HREAD(CPU *cpu) {
     } else {
         cpu->ax = 0xFFFF; cpu->dx = 0xFFFF;  /* HFILE_ERROR as a LONG */
     }
+    if (getenv("ODD_TRACE_RESREAD")) fprintf(stderr, "[resread] hread h=%u n=%u got=%u\n", h, n, got);
     ret(cpu, 10);
 }
 

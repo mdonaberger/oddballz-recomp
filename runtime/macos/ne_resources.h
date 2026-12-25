@@ -25,6 +25,10 @@ int ne_load_string(uint16_t hinst, uint16_t id, char *out, int max);
 uint16_t ne_find_resource(uint16_t hinst, int type_int, const char *type_str,
                           int name_int, const char *name_str);
 
+/* Same lookup across every loaded module regardless of resource_fallback. */
+uint16_t ne_find_resource_any(int type_int, const char *type_str,
+                              int name_int, const char *name_str);
+
 /* Host pointer + length of a resource previously returned by ne_find_resource. */
 const uint8_t *ne_resource_bytes(uint16_t hrsrc, uint32_t *out_len);
 
