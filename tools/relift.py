@@ -103,6 +103,26 @@ def main():
         '--shims', 'runtime/macos', *MODULES)
     run(sys.executable, os.path.join(PC, 'tools', 'ne', 'patch_borland_eh.py'),
         '--work', 'work', *MODULES)
+    patch_ball_colours()
+
+
+def patch_ball_colours():
+    """seg017_2608 reads the draw-struct bytes +0x8 (fill colour) and +0x9
+    (outline colour) into bp-0x9/bp-0xA, but seg017_2A37 fills with bp-0xA.
+    The builder stores fill in +0x8, so the lifted order fills every ball
+    with the outline colour (244 -> 247, black) instead of its real colour
+    (e.g. HONKER 95, purple). Swap the two source offsets in 2608 so the
+    fill colour reaches the rasteriser. Verified: pet renders purple."""
+    path = os.path.join(ROOT, 'work', 'src', 'seg017.c')
+    src = open(path).read()
+    i = src.find('void seg017_2608(CPU *cpu)')
+    j = src.find('\nvoid seg017_', i + 20)
+    lines = src[i:j].split('\n')
+    assert 'cpu->bx + 0x8' in lines[16] and 'cpu->bx + 0x9' in lines[27], 'seg017_2608 layout changed'
+    lines[16] = lines[16].replace('cpu->bx + 0x8', 'cpu->bx + 0x9')
+    lines[27] = lines[27].replace('cpu->bx + 0x9', 'cpu->bx + 0x8')
+    open(path, 'w').write(src[:i] + '\n'.join(lines) + src[j:])
+    print('> patched seg017_2608 fill/outline colour offsets')
 
 
 if __name__ == '__main__':

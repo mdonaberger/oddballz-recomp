@@ -20,6 +20,17 @@
 #include "win_compat.h"
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
+#include <SDL2/SDL_syswm.h>
+#ifdef __APPLE__
+/* objc.h itself redefines BOOL and Class, colliding with win_compat.h, so
+ * declare only the runtime entry points mac_make_key needs. */
+typedef struct objc_class *ObjcClass;
+typedef struct objc_object *ObjcId;
+typedef struct objc_selector *ObjcSEL;
+extern ObjcId objc_getClass(const char *name);
+extern ObjcSEL sel_registerName(const char *name);
+extern void objc_msgSend(ObjcId self, ObjcSEL _cmd, ...);
+#endif
 
 /* The guest's screen is the PF Magic 640x480 virtual screen. */
 #define SCREEN_W 640
@@ -261,6 +272,23 @@ static int pump_sdl(void) {
     return 1;
 }
 
+#ifdef __APPLE__
+/* SDL_RaiseWindow brings the app frontmost but leaves the window non-key
+ * on macOS, and Cocoa then swallows mouse/key events (only window events
+ * arrive) until the user clicks the title bar. Make the window key and
+ * activate the app directly. */
+static void mac_make_key(SDL_Window *w) {
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (!SDL_GetWindowWMInfo(w, &info) || !info.info.cocoa.window) return;
+    ObjcId win = (ObjcId)info.info.cocoa.window;
+    ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(win, sel_registerName("makeKeyAndOrderFront:"), (ObjcId)0);
+    ObjcId app = ((ObjcId (*)(ObjcId, ObjcSEL))(objc_msgSend))((ObjcId)objc_getClass("NSApplication"),
+                                               sel_registerName("sharedApplication"));
+    if (app) ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(app, sel_registerName("activateIgnoringOtherApps:"), (ObjcId)1);
+}
+#endif
+
 static void ensure_sdl(void) {
     if (g_sdl_ready) return;
     g_start_ms = now_ms();
@@ -269,6 +297,11 @@ static void ensure_sdl(void) {
     if (!g_headless) {
         g_sdlwin = SDL_CreateWindow("Oddballz", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_W, SCREEN_H, SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE);
         if (g_sdlwin) {
+            if (getenv("RECOMP_LOG_INPUT")) fprintf(stderr, "[host] SDL window %p %dx%d\n", (void *)g_sdlwin, SCREEN_W, SCREEN_H);
+            SDL_RaiseWindow(g_sdlwin);
+#ifdef __APPLE__
+            mac_make_key(g_sdlwin);
+#endif
             g_sdlren = SDL_CreateRenderer(g_sdlwin, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
             if (g_sdlren) g_sdltex = SDL_CreateTexture(g_sdlren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H);
         }
