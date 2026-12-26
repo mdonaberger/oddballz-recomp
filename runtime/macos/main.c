@@ -342,6 +342,9 @@ void recomp_sel_write(uint16_t seg, uint16_t off, uint16_t val) {
             if (b) hi = strtol(b, NULL, 16); }
         if (lo >= 0 && off >= lo && off <= hi) {
             static int nn;
+            static int wv = -2;
+            if (wv == -2) { const char *v = getenv("RECOMP_WATCH_VAL"); wv = v ? (int)strtol(v, NULL, 16) : -1; }
+            if (wv >= 0 && (int)val != wv) return;
             const char *fn = g_fn_ring[(g_fn_ring_pos - 1) & (RECOMP_FN_RING_SIZE - 1)];
             if (nn++ < 4000)
                 fprintf(stderr, "[w] %04X:%04X = %04X by %s\n", seg, off, val, fn ? fn : "?");
