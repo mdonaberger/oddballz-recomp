@@ -453,6 +453,10 @@ void USER_CREATEWINDOW(CPU *cpu) {
     int x = (int16_t)b_a16(cpu, 16), y = (int16_t)b_a16(cpu, 14);
     int w = (int16_t)b_a16(cpu, 12), h = (int16_t)b_a16(cpu, 10);
     HWND parent = get_hwnd(b_a16(cpu, 8));
+    /* hMenu@6 is a guest handle for top-level windows and a control ID for
+     * children. Translate only the top-level case, else the frame window
+     * never carries its menu. */
+    HMENU menu = (b_a16(cpu, 8) == 0) ? get_hmenu(b_a16(cpu, 6)) : NULL;
 
     char cname[64] = "", title[128] = "Catz (recomp)";
     if (cseg) b_asciiz(cpu, cseg, coff, cname, sizeof cname);
@@ -499,7 +503,7 @@ void USER_CREATEWINDOW(CPU *cpu) {
     }
 
     HWND hw = CreateWindowExA(0, hostcls, title, (DWORD)style, x, y, w, h,
-                              parent, NULL, GetModuleHandle(NULL), NULL);
+                              parent, menu, GetModuleHandle(NULL), NULL);
     uint16_t gh = hw ? put_hwnd(hw) : 0;
     /* real_windows: the main frame is the first one with a caption (CivNet
        makes a hidden helper window before it). */
@@ -2822,6 +2826,12 @@ void USER_LOADMENU(CPU *cpu) {
     HMENU m = CreateMenu();
     if (b && len > 4) menu_build(m, b + 4, (int)len - 4);
     else fprintf(stderr, "[win32] LoadMenu(%s) not found; an empty menu\n", nseg ? name : "#id");
+    /* The frame window may already exist with a NULL menu (the engine loads
+     * the menu only when its init flag clears, after CreateWindow). Attach
+     * it now so the host menu bar appears regardless of order. */
+    extern HWND g_main_hwnd_of(void);
+    HWND mh = g_main_hwnd_of();
+    if (mh && GetMenu(mh) != m) SetMenu(mh, m);
     cpu->ax = put_hmenu(m);
     b_ret(cpu, 6);
 }

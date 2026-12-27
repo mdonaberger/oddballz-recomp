@@ -30,6 +30,9 @@ typedef struct objc_selector *ObjcSEL;
 extern ObjcId objc_getClass(const char *name);
 extern ObjcSEL sel_registerName(const char *name);
 extern void objc_msgSend(ObjcId self, ObjcSEL _cmd, ...);
+extern ObjcClass objc_allocateClassPair(ObjcClass superclass, const char *name, size_t extraBytes);
+extern void objc_registerClassPair(ObjcClass cls);
+extern BOOL class_addMethod(ObjcClass cls, ObjcSEL name, void *imp, const char *types);
 #endif
 
 /* The guest's screen is the PF Magic 640x480 virtual screen. */
@@ -58,6 +61,7 @@ typedef struct {
     int is_child;
     HWND parent;
     int id;
+    HMENU menu;
     int paint_pending;
     unsigned long seq;
 } Win;
@@ -80,7 +84,8 @@ typedef struct {
 
 typedef struct { int used; HBITMAP h; int w, hh_px, bpp, pitch; uint8_t *px; int own; int topdown; uint32_t *ctab; int ncol; } Bitmap;
 typedef struct { int used; HFONT h; char face[64]; int ptsize, weight, italic, underline; TTF_Font *ttf; } Font;
-typedef struct { int used; HMENU h; HMENU parent; uint16_t id; char text[256]; int flags; HMENU popup; } Menu;
+typedef struct { uint16_t id; char text[256]; int flags; HMENU popup; } MenuItem;
+typedef struct { int used; HMENU h; MenuItem items[64]; int nitems; } Menu;
 typedef struct { int used; char name[64]; WNDCLASSA wc; } Class;
 typedef struct { int used; HWND h; UINT_PTR id; UINT ms; void (*proc)(HWND, UINT, UINT_PTR, DWORD); uint32_t due; } Timer;
 typedef struct { int used; HWND h; char name[128]; HANDLE val; } Prop;
@@ -119,6 +124,27 @@ static SDL_Renderer *g_sdlren;
 static SDL_Texture *g_sdltex;
 static uint32_t g_fb[SCREEN_W * SCREEN_H];
 static int g_sdl_ready, g_headless, g_running = 1;
+static int g_quit_requested;
+static uint64_t g_quit_ms;
+static uint64_t now_ms(void);
+static void queue_put(HWND h, UINT m, WPARAM w, LPARAM l);
+/* The guest busy-polls input (GetAsyncKeyState/GetCursorPos) instead of
+ * calling GetMessageA during play, so a queued WM_QUIT is never drained and
+ * SDL_QUIT / window-close appear to do nothing. Request a graceful WM_CLOSE
+ * first (the guest's shutdown chain saves the pet), then force exit if the
+ * guest has not finished on its own within the grace period. */
+static void request_host_quit(void) {
+    if (g_quit_requested) return;
+    g_quit_requested = 1; g_quit_ms = now_ms(); g_running = 0;
+    extern HWND g_main_hwnd_of(void);
+    HWND mh = g_main_hwnd_of();
+    if (mh) queue_put(mh, WM_CLOSE, 0, 0);
+    queue_put(0, WM_QUIT, 0, 0);
+    if (getenv("RECOMP_LOG_GETMSG_QUIT")) fprintf(stderr, "[quit] requested\n");
+}
+static void check_quit_deadline(void) {
+    if (g_quit_requested && now_ms() - g_quit_ms > 800) exit(0);
+}
 int host_modal;
 static UINT_PTR g_next_timer = 0x1000;
 static UINT g_next_atom = 0xC000;
@@ -217,15 +243,16 @@ static int pump_sdl(void) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         switch (e.type) {
-        case SDL_QUIT: g_running = 0; queue_put(0, WM_QUIT, 0, 0);
+        case SDL_QUIT: request_host_quit();
             if (getenv("RECOMP_LOG_GETMSG_QUIT")) fprintf(stderr, "[sdl] SDL_QUIT\n");
             break;
         case SDL_WINDOWEVENT:
-            if (e.window.event == SDL_WINDOWEVENT_CLOSE) { g_running = 0; queue_put(0, WM_QUIT, 0, 0);
+            if (e.window.event == SDL_WINDOWEVENT_CLOSE) { request_host_quit();
                 if (getenv("RECOMP_LOG_GETMSG_QUIT")) fprintf(stderr, "[sdl] WINDOWEVENT_CLOSE\n"); }
             break;
         case SDL_KEYDOWN: case SDL_KEYUP: {
             SDL_Keycode k = e.key.keysym.sym; int vk = 0;
+            if (e.type == SDL_KEYDOWN && (e.key.keysym.mod & KMOD_GUI) && k == SDLK_q) { request_host_quit(); break; }
             if (k >= SDLK_a && k <= SDLK_z) vk = 'A' + (int)(k - SDLK_a);
             else if (k >= SDLK_0 && k <= SDLK_9) vk = '0' + (int)(k - SDLK_0);
             else if (k == SDLK_ESCAPE) vk = VK_ESCAPE; else if (k == SDLK_RETURN) vk = VK_RETURN;
@@ -269,10 +296,127 @@ static int pump_sdl(void) {
         default: break;
         }
     }
+    check_quit_deadline();
     return 1;
 }
 
 #ifdef __APPLE__
+static void request_host_quit(void);
+static void mac_menu_item_clicked(ObjcId self, ObjcSEL _cmd, ObjcId item);
+static ObjcId mac_nsstring(const char *s) {
+    return ((ObjcId (*)(ObjcId, ObjcSEL, const char *))(objc_msgSend))((ObjcId)objc_getClass("NSString"),
+            sel_registerName("stringWithUTF8String:"), s ? s : "");
+}
+static void mac_send(ObjcId self, const char *name, ...) {
+    /* variadic send helper is not needed; callers use typed casts */
+    (void)self; (void)name;
+}
+static void mac_strip_amp(const char *in, char *out, size_t cap) {
+    size_t j = 0;
+    for (size_t i = 0; in && in[i] && j + 1 < cap; i++) if (in[i] != '&') out[j++] = in[i];
+    out[j] = 0;
+}
+static ObjcId mac_menu_delegate(void) {
+    static ObjcId d;
+    if (d) return d;
+    ObjcClass cls = objc_allocateClassPair((ObjcClass)objc_getClass("NSObject"), "OddballzMenuDelegate", 0);
+    if (!cls) return 0;
+    class_addMethod(cls, sel_registerName("menuItemClicked:"), (void *)mac_menu_item_clicked, "v@:@");
+    objc_registerClassPair(cls);
+    d = ((ObjcId (*)(ObjcId, ObjcSEL))(objc_msgSend))((ObjcId)cls, sel_registerName("alloc"));
+    if (d) ((void (*)(ObjcId, ObjcSEL))(objc_msgSend))(d, sel_registerName("init"));
+    return d;
+}
+static ObjcId mac_build_popup(HMENU h, ObjcId target) {
+    Menu *m = menu_get(h);
+    ObjcId menu = ((ObjcId (*)(ObjcId, ObjcSEL))(objc_msgSend))((ObjcId)objc_getClass("NSMenu"), sel_registerName("alloc"));
+    if (!menu) return 0;
+    ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(menu, sel_registerName("initWithTitle:"), mac_nsstring(""));
+    if (!m) return menu;
+    for (int i = 0; i < m->nitems; i++) {
+        MenuItem *it = &m->items[i];
+        if (!it->text[0] && !it->id && !(it->flags & ~MF_END)) {
+            ObjcId sep = ((ObjcId (*)(ObjcId, ObjcSEL))(objc_msgSend))((ObjcId)objc_getClass("NSMenuItem"), sel_registerName("separatorItem"));
+            ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(menu, sel_registerName("addItem:"), sep);
+            continue;
+        }
+        char clean[256]; mac_strip_amp(it->text, clean, sizeof clean);
+        ObjcId item = ((ObjcId (*)(ObjcId, ObjcSEL))(objc_msgSend))((ObjcId)objc_getClass("NSMenuItem"), sel_registerName("alloc"));
+        ((void (*)(ObjcId, ObjcSEL, ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(item, sel_registerName("initWithTitle:action:keyEquivalent:"),
+                mac_nsstring(clean), sel_registerName("menuItemClicked:"), mac_nsstring(""));
+        ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(item, sel_registerName("setTarget:"), target);
+        if (it->flags & MF_POPUP) {
+            ObjcId sub = mac_build_popup(it->popup, target);
+            if (sub) ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(item, sel_registerName("setSubmenu:"), sub);
+        } else {
+            ObjcId num = ((ObjcId (*)(ObjcId, ObjcSEL, int))(objc_msgSend))((ObjcId)objc_getClass("NSNumber"), sel_registerName("numberWithInt:"), (int)it->id);
+            ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(item, sel_registerName("setRepresentedObject:"), num);
+        }
+        ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(menu, sel_registerName("addItem:"), item);
+    }
+    return menu;
+}
+void mac_build_menu_bar(HMENU h) {
+    if (g_headless || !g_sdl_ready) return;
+    ObjcId target = mac_menu_delegate(); if (!target) return;
+    ObjcId bar = ((ObjcId (*)(ObjcId, ObjcSEL))(objc_msgSend))((ObjcId)objc_getClass("NSMenu"), sel_registerName("alloc"));
+    if (!bar) return;
+    ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(bar, sel_registerName("initWithTitle:"), mac_nsstring("Oddballz"));
+    /* Application menu (first item, required by Cocoa). */
+    ObjcId app_menu = mac_build_popup(0, target);
+    ObjcId about = ((ObjcId (*)(ObjcId, ObjcSEL))(objc_msgSend))((ObjcId)objc_getClass("NSMenuItem"), sel_registerName("alloc"));
+    ((void (*)(ObjcId, ObjcSEL, ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(about, sel_registerName("initWithTitle:action:keyEquivalent:"),
+            mac_nsstring("About Oddballz..."), sel_registerName("menuItemClicked:"), mac_nsstring(""));
+    ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(about, sel_registerName("setTarget:"), target);
+    ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(about, sel_registerName("setRepresentedObject:"),
+            ((ObjcId (*)(ObjcId, ObjcSEL, int))(objc_msgSend))((ObjcId)objc_getClass("NSNumber"), sel_registerName("numberWithInt:"), 0x6B));
+    ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(app_menu, sel_registerName("addItem:"), about);
+    ObjcId quit = ((ObjcId (*)(ObjcId, ObjcSEL))(objc_msgSend))((ObjcId)objc_getClass("NSMenuItem"), sel_registerName("alloc"));
+    ((void (*)(ObjcId, ObjcSEL, ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(quit, sel_registerName("initWithTitle:action:keyEquivalent:"),
+            mac_nsstring("Quit Oddballz"), sel_registerName("menuItemClicked:"), mac_nsstring("q"));
+    ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(quit, sel_registerName("setTarget:"), target);
+    ((void (*)(ObjcId, ObjcSEL, unsigned long))(objc_msgSend))(quit, sel_registerName("setKeyEquivalentModifierMask:"), 0x100000UL);
+    ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(quit, sel_registerName("setRepresentedObject:"),
+            ((ObjcId (*)(ObjcId, ObjcSEL, int))(objc_msgSend))((ObjcId)objc_getClass("NSNumber"), sel_registerName("numberWithInt:"), 0x6D));
+    ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(app_menu, sel_registerName("addItem:"), quit);
+    ObjcId app_item = ((ObjcId (*)(ObjcId, ObjcSEL))(objc_msgSend))((ObjcId)objc_getClass("NSMenuItem"), sel_registerName("alloc"));
+    ((void (*)(ObjcId, ObjcSEL, ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(app_item, sel_registerName("initWithTitle:action:keyEquivalent:"),
+            mac_nsstring("Oddballz"), (ObjcSEL)0, mac_nsstring(""));
+    ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(app_item, sel_registerName("setSubmenu:"), app_menu);
+    ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(bar, sel_registerName("addItem:"), app_item);
+    /* Guest top-level menus (File / Options / Help). */
+    Menu *top = menu_get(h);
+    if (top) {
+        for (int i = 0; i < top->nitems; i++) {
+            MenuItem *it = &top->items[i];
+            char clean[256]; mac_strip_amp(it->text, clean, sizeof clean);
+            ObjcId item = ((ObjcId (*)(ObjcId, ObjcSEL))(objc_msgSend))((ObjcId)objc_getClass("NSMenuItem"), sel_registerName("alloc"));
+            ((void (*)(ObjcId, ObjcSEL, ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(item, sel_registerName("initWithTitle:action:keyEquivalent:"),
+                    mac_nsstring(clean), (ObjcSEL)0, mac_nsstring(""));
+            if (it->flags & MF_POPUP) {
+                ObjcId sub = mac_build_popup(it->popup, target);
+                if (sub) ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(item, sel_registerName("setSubmenu:"), sub);
+            } else {
+                ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(item, sel_registerName("setTarget:"), target);
+                ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(item, sel_registerName("setRepresentedObject:"),
+                        ((ObjcId (*)(ObjcId, ObjcSEL, int))(objc_msgSend))((ObjcId)objc_getClass("NSNumber"), sel_registerName("numberWithInt:"), (int)it->id));
+            }
+            ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(bar, sel_registerName("addItem:"), item);
+        }
+    }
+    ObjcId app = ((ObjcId (*)(ObjcId, ObjcSEL))(objc_msgSend))((ObjcId)objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
+    if (app) ((void (*)(ObjcId, ObjcSEL, ObjcId))(objc_msgSend))(app, sel_registerName("setMainMenu:"), bar);
+}
+static void mac_menu_item_clicked(ObjcId self, ObjcSEL _cmd, ObjcId item) {
+    (void)self; (void)_cmd;
+    ObjcId rep = ((ObjcId (*)(ObjcId, ObjcSEL))(objc_msgSend))(item, sel_registerName("representedObject"));
+    if (!rep) return;
+    int id = (int)((long (*)(ObjcId, ObjcSEL))(objc_msgSend))(rep, sel_registerName("integerValue"));
+    if (id == 0x6D) { request_host_quit(); return; }
+    extern HWND g_main_hwnd_of(void);
+    HWND mh = g_main_hwnd_of();
+    if (mh) host_wndproc_guest(mh, WM_COMMAND, (WPARAM)id, 0);
+}
 /* SDL_RaiseWindow brings the app frontmost but leaves the window non-key
  * on macOS, and Cocoa then swallows mouse/key events (only window events
  * arrive) until the user clicks the title bar. Make the window key and
@@ -307,6 +451,9 @@ static void ensure_sdl(void) {
         }
     }
     g_sdl_ready = 1;
+#ifdef __APPLE__
+    { extern HWND g_main_hwnd_of(void); HWND mh = g_main_hwnd_of(); Win *mw = win_get(mh); if (mw && mw->menu) mac_build_menu_bar(mw->menu); }
+#endif
     host_init_screen_dc();
 }
 /* The engine polls the mouse and keyboard (GetCursorPos, GetAsyncKeyState) from
@@ -638,7 +785,8 @@ HWND CreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR title, DWORD style, int x, int
     if (!win) { set_error(8); return 0; }
     win->h = next_handle(); win->visible = (style & WS_VISIBLE) != 0; win->enabled = 1; win->style = (LONG)style; win->exstyle = (LONG)ex;
     static unsigned long g_seq; win->seq = ++g_seq;
-    win->is_child = parent != 0; win->parent = parent; win->id = (int)(uintptr_t)menu;
+    win->is_child = parent != 0; win->parent = parent; win->id = (int)(uintptr_t)menu; win->menu = menu;
+    if (!parent && menu) { extern void mac_build_menu_bar(HMENU); mac_build_menu_bar(menu); }
     win->wndproc = c->wc.lpfnWndProc;
     snprintf(win->title, sizeof win->title, "%s", title ? title : ""); snprintf(win->cls, sizeof win->cls, "%s", cls ? cls : "");
     if (x < 0 || x > 4096) x = 0;
@@ -896,19 +1044,51 @@ void Sleep(DWORD ms) { SDL_Delay(ms); }
 /* ---- menus ---- */
 HMENU CreateMenu(void) { for (int i = 0; i < MAX_MENUS; i++) if (!g_menu[i].used) { memset(&g_menu[i],0,sizeof g_menu[i]); g_menu[i].used=1; g_menu[i].h=next_handle(); return g_menu[i].h; } return 0; }
 HMENU CreatePopupMenu(void) { return CreateMenu(); }
-BOOL DestroyMenu(HMENU h) { Menu *m = menu_get(h); if (m) m->used = 0; return TRUE; }
-HMENU GetMenu(HWND h) { (void)h; return 0; }
-BOOL SetMenu(HWND h, HMENU m) { (void)h; (void)m; return TRUE; }
+static void menu_free_recursive(HMENU h) {
+    Menu *m = menu_get(h); if (!m) return;
+    for (int i = 0; i < m->nitems; i++) if (m->items[i].popup) menu_free_recursive(m->items[i].popup);
+    m->used = 0;
+}
+BOOL DestroyMenu(HMENU h) { menu_free_recursive(h); return TRUE; }
+HMENU GetMenu(HWND h) { Win *w = win_get(h); return w ? w->menu : 0; }
+BOOL SetMenu(HWND h, HMENU m) { Win *w = win_get(h); if (w) { w->menu = m; if (!w->parent && m) { extern void mac_build_menu_bar(HMENU); mac_build_menu_bar(m); } } return TRUE; }
 HMENU GetSystemMenu(HWND h, BOOL r) { (void)h; (void)r; return 0; }
-HMENU GetSubMenu(HMENU h, int pos) { (void)pos; Menu *m = menu_get(h); return m ? m->popup : 0; }
-int GetMenuItemCount(HMENU h) { (void)h; return 0; }
-UINT GetMenuItemID(HMENU h, int pos) { (void)h; (void)pos; return (UINT)-1; }
+HMENU GetSubMenu(HMENU h, int pos) { Menu *m = menu_get(h); return (m && pos >= 0 && pos < m->nitems) ? m->items[pos].popup : 0; }
+int GetMenuItemCount(HMENU h) { Menu *m = menu_get(h); return m ? m->nitems : 0; }
+UINT GetMenuItemID(HMENU h, int pos) { Menu *m = menu_get(h); return (m && pos >= 0 && pos < m->nitems) ? m->items[pos].id : (UINT)-1; }
 UINT GetMenuState(HMENU h, UINT id, UINT f) { (void)h; (void)id; (void)f; return 0; }
-BOOL AppendMenuA(HMENU h, UINT f, UINT_PTR id, LPCSTR s) { (void)h; (void)f; (void)id; (void)s; return TRUE; }
-BOOL InsertMenuA(HMENU h, UINT p, UINT f, UINT_PTR id, LPCSTR s) { (void)h; (void)p; (void)f; (void)id; (void)s; return TRUE; }
-BOOL ModifyMenuA(HMENU h, UINT p, UINT f, UINT_PTR id, LPCSTR s) { (void)h; (void)p; (void)f; (void)id; (void)s; return TRUE; }
-BOOL RemoveMenu(HMENU h, UINT p, UINT f) { (void)h; (void)p; (void)f; return TRUE; }
-BOOL DeleteMenu(HMENU h, UINT p, UINT f) { (void)h; (void)p; (void)f; return TRUE; }
+BOOL AppendMenuA(HMENU h, UINT f, UINT_PTR id, LPCSTR s) {
+    Menu *m = menu_get(h); if (!m || m->nitems >= 64) return FALSE;
+    MenuItem *it = &m->items[m->nitems++];
+    memset(it, 0, sizeof *it);
+    it->id = (uint16_t)(uintptr_t)id; it->flags = (int)f;
+    if (f & MF_POPUP) it->popup = (HMENU)(uintptr_t)id;
+    snprintf(it->text, sizeof it->text, "%s", s ? s : "");
+    return TRUE;
+}
+BOOL InsertMenuA(HMENU h, UINT p, UINT f, UINT_PTR id, LPCSTR s) {
+    Menu *m = menu_get(h); if (!m || m->nitems >= 64) return FALSE;
+    if (p >= (UINT)m->nitems) return AppendMenuA(h, f, id, s);
+    memmove(&m->items[p + 1], &m->items[p], (m->nitems - p) * sizeof(MenuItem));
+    MenuItem *it = &m->items[p]; memset(it, 0, sizeof *it);
+    it->id = (uint16_t)(uintptr_t)id; it->flags = (int)f;
+    if (f & MF_POPUP) it->popup = (HMENU)(uintptr_t)id;
+    snprintf(it->text, sizeof it->text, "%s", s ? s : "");
+    m->nitems++; return TRUE;
+}
+BOOL ModifyMenuA(HMENU h, UINT p, UINT f, UINT_PTR id, LPCSTR s) {
+    Menu *m = menu_get(h); if (!m || p >= (UINT)m->nitems) return FALSE;
+    MenuItem *it = &m->items[p]; it->id = (uint16_t)(uintptr_t)id; it->flags = (int)f;
+    if (f & MF_POPUP) it->popup = (HMENU)(uintptr_t)id;
+    snprintf(it->text, sizeof it->text, "%s", s ? s : ""); return TRUE;
+}
+BOOL RemoveMenu(HMENU h, UINT p, UINT f) {
+    Menu *m = menu_get(h); if (!m || p >= (UINT)m->nitems) return FALSE;
+    if ((f & MF_BYPOSITION) || f == 0) {
+        memmove(&m->items[p], &m->items[p + 1], (m->nitems - p - 1) * sizeof(MenuItem)); m->nitems--;
+    } return TRUE;
+}
+BOOL DeleteMenu(HMENU h, UINT p, UINT f) { return RemoveMenu(h, p, f); }
 BOOL CheckMenuItem(HMENU h, UINT id, UINT f) { (void)h; (void)id; (void)f; return 0; }
 BOOL EnableMenuItem(HMENU h, UINT id, UINT f) { (void)h; (void)id; (void)f; return 0; }
 BOOL DrawMenuBar(HWND h) { (void)h; return TRUE; }
