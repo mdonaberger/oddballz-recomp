@@ -104,23 +104,66 @@ def main():
     run(sys.executable, os.path.join(PC, 'tools', 'ne', 'patch_borland_eh.py'),
         '--work', 'work', *MODULES)
     patch_ball_colours()
+    patch_palette_table()
+
+
+def patch_palette_table():
+    """Seed the engine's 4-byte-per-entry RGBQUAD table at ds:0x622A with the
+    game's own out/pal colours after seg011_0B0E parses the script.
+
+    The table starts at ds:0x622A (entry c is 0x622A + c*4, B,G,R,0) -- that
+    exact buffer is handed to WinGCreateBitmap as the surface BITMAPINFO colour
+    table, and its bytes feed seg017_158F's ball shade builder. The guest's
+    out/pal parser leaves red and green zeroed, so every WinG surface and every
+    ball fill collapses toward blue/grey/black instead of the breed colours.
+    Write the true RGBQUAD triples back once all 256 entries are parsed, at
+    seg011_0B6B's loop exit (si == 0x100)."""
+    path = os.path.join(ROOT, 'work', 'src', 'seg011.c')
+    src = open(path).read()
+    i = src.find('void seg011_0B6B(CPU *cpu)')
+    j = src.find('\nvoid seg011_', i + 20)
+    body = src[i:j]
+    anchor = '''L_seg011_0B6B_000B6B:;
+    flags_cmp16(cpu, cpu->si, 0x100);        /* cmp si, 0x100 */'''
+    assert anchor in body, 'seg011_0B6B loop layout changed'
+    seed = anchor + '''
+    { extern const uint8_t *recomp_game_palette_rgb(void);
+      static int seeded;
+      if (!seeded && cpu->si == 0x100 && cpu->ds == 0x44) {
+          const uint8_t *pal = recomp_game_palette_rgb();
+          if (pal) {
+              for (unsigned c = 0; c < 256; c++) {
+                  mem_write8(cpu, cpu->ds, (uint16_t)(0x622A + c * 4 + 0), pal[c * 3 + 2]); /* B */
+                  mem_write8(cpu, cpu->ds, (uint16_t)(0x622A + c * 4 + 1), pal[c * 3 + 1]); /* G */
+                  mem_write8(cpu, cpu->ds, (uint16_t)(0x622A + c * 4 + 2), pal[c * 3 + 0]); /* R */
+                  mem_write8(cpu, cpu->ds, (uint16_t)(0x622A + c * 4 + 3), 0);
+              }
+              /* The two bytes at 0x6228..9 lead into entry 0; clear them too. */
+              mem_write8(cpu, cpu->ds, 0x6228, 0);
+              mem_write8(cpu, cpu->ds, 0x6229, 0);
+              seeded = 1;
+          }
+      }
+    }'''
+    open(path, 'w').write(src[:i] + body.replace(anchor, seed, 1) + src[j:])
+    print('> patched seg011_0B6B out/pal RGBQUAD table seed')
 
 
 def patch_ball_colours():
-    """seg017_2608 reads the draw-struct bytes +0x8 (fill colour) and +0x9
-    (outline colour) into bp-0x9/bp-0xA, but seg017_2A37 fills with bp-0xA.
-    The builder stores fill in +0x8, so the lifted order fills every ball
-    with the outline colour (244 -> 247, black) instead of its real colour
-    (e.g. HONKER 95, purple). Swap the two source offsets in 2608 so the
-    fill colour reaches the rasteriser. Verified: pet renders purple."""
+    """seg017_2608 reads draw-struct +0x8 (outline) and +0x9 (fill), but
+    seg017_2A37 fills balls with bp-0xA (loaded from +0x8), so every ball
+    fills with the outline colour (244 -> 247 black) instead of its breed
+    fill (e.g. HONKER 95 purple). Swap the two source offsets."""
     path = os.path.join(ROOT, 'work', 'src', 'seg017.c')
     src = open(path).read()
     i = src.find('void seg017_2608(CPU *cpu)')
     j = src.find('\nvoid seg017_', i + 20)
     lines = src[i:j].split('\n')
-    assert 'cpu->bx + 0x8' in lines[16] and 'cpu->bx + 0x9' in lines[27], 'seg017_2608 layout changed'
-    lines[16] = lines[16].replace('cpu->bx + 0x8', 'cpu->bx + 0x9')
-    lines[27] = lines[27].replace('cpu->bx + 0x9', 'cpu->bx + 0x8')
+    src8 = [k for k, l in enumerate(lines) if 'cpu->bx + 0x8' in l]
+    src9 = [k for k, l in enumerate(lines) if 'cpu->bx + 0x9' in l]
+    assert len(src8) == 1 and len(src9) == 1 and src8[0] < src9[0], 'seg017_2608 layout changed'
+    lines[src8[0]] = lines[src8[0]].replace('cpu->bx + 0x8', 'cpu->bx + 0x9')
+    lines[src9[0]] = lines[src9[0]].replace('cpu->bx + 0x9', 'cpu->bx + 0x8')
     open(path, 'w').write(src[:i] + '\n'.join(lines) + src[j:])
     print('> patched seg017_2608 fill/outline colour offsets')
 

@@ -738,6 +738,16 @@ static int game_palette(void) {
     return 0;
 }
 
+/* The engine's own 256-colour RGB palette from out/pal, in R,G,B order.
+ * Its out/pal script parser leaves red and green zeroed in the guest's
+ * RGBQUAD table at ds:0x622A, so the ball shade builder (seg017_158F) and
+ * every WinG surface collapse toward blue/grey/black. tools/relift.py seeds
+ * that table from this accessor once the script has been parsed. */
+const uint8_t *recomp_game_palette_rgb(void) {
+    game_palette();
+    return g_game_pal_ok > 0 ? g_game_pal : NULL;
+}
+
 static void sys_palette_entry(unsigned i, uint8_t *r, uint8_t *g, uint8_t *b) {
     if (game_palette() && i < 256) {
         *r = g_game_pal[i * 3 + 0];

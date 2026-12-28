@@ -3509,6 +3509,19 @@ static DWORD WINAPI sim_input_thread(LPVOID arg) {
         double delay = strtod(p, (char **)&p);
         if (*p == ':') p++;
         Sleep((DWORD)(delay * 1000));
+        if (*p == 'W') {
+            /* Wait until the guest's "Oddballz Playpen" window is up, then
+               continue with the rest of the script. */
+            extern HWND host_mouse_target(int, int);
+            for (int waited = 0; waited <= 60000; waited += 25) {
+                if (host_mouse_target(304, 266)) break;
+                Sleep(25);
+            }
+            p++;
+            while (*p && *p != ';') p++;
+            if (*p == ';') p++;
+            continue;
+        }
         if (*p == 'w') {
             char *end; int tmpl = (int)strtol(p + 1, &end, 10); p = end;
             HWND d = sim_wait_dialog(tmpl, 60000);
