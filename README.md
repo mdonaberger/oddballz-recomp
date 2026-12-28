@@ -1,9 +1,13 @@
-# Oddballz Static Recompilation
+<p align="center">
+  <img src="oddz.png" alt="Oddballz logo" />
+</p>
 
-Static recompilation of **Oddballz — Your Wacky Computer Petz** (1996, PF Magic)
+<h1 align="center">Oddballz Recompiled</h1>
+
+Static recompilation of **Oddballz - Your Wacky Computer Petz** (1996, PF Magic)
 from its 16-bit NE modules to native C on macOS / Apple Silicon. The lift runs
-the game's own binaries — `ODDBALLZ.WAD` (host shell), `ODDZITRO.DLL`,
-`OSNDCLBK.DLL`, `SOSLIBOD.DLL` and the egg module `WALRET.ODD` — against a
+the game's own binaries - `ODDBALLZ.WAD` (host shell), `ODDZITRO.DLL`,
+`OSNDCLBK.DLL`, `SOSLIBOD.DLL` and the egg module `WALRET.ODD` - against a
 Win16 API layer implemented on SDL2/Cocoa. The recomp is built and run locally
 from your own copy of the game; nothing derived from the retail binaries is
 committed here.
@@ -25,7 +29,7 @@ awaits a clean verification pass.
 - **Persistence**: `game/install/ODDBALLZ.INI` and per-pet `.INI` files
   (`Brand New Egg`, `Last Day/Month/Year`) round-trip.
 
-Known gaps and caveats are in [the roadmap](#roadmap--ticket-pipeline) and in
+Known gaps and caveats are in [the roadmap](#roadmap-ticket-pipeline) and in
 `work/diagnostics/BLOCKER.md` (generated, gitignored).
 
 ## Getting started
@@ -87,7 +91,7 @@ so balls fill with their breed colour rather than the outline colour, and
 `out/pal` (`recomp_game_palette_rgb()` in `runtime/macos/win16_impl.c`), since
 the engine's own script parser only populates the blue channel.
 
-## Roadmap — ticket pipeline
+## Roadmap - ticket pipeline
 
 There is no ticket-file directory in this repository: no `tickets/`,
 `STATUS.md`, or `PLAN.md` has been created for Oddballz. The pipeline below is
@@ -123,9 +127,9 @@ formal ticket tracker.
 
 ## Diagnostics
 
-- `RECOMP_INPUT="DELAY:STEP;..."` — scripted clicks, keys and `Dx1,y1,x2,y2`
+- `RECOMP_INPUT="DELAY:STEP;..."` - scripted clicks, keys and `Dx1,y1,x2,y2`
   drags (plus `w<dlg>` waits) in `runtime/macos/sdl_backend.c`.
-- `RECOMP_DUMP_WIN`, `RECOMP_DUMP_BLIT`, `RECOMP_DUMP`, `RECOMP_WATCHDOG` —
+- `RECOMP_DUMP_WIN`, `RECOMP_DUMP_BLIT`, `RECOMP_DUMP`, `RECOMP_WATCHDOG` -
   frame/surface dumps, guest memory dumps and call-ring hang reports.
 - Headless runs from `work/*.log` and `work/captures/` are diagnostic artefacts,
   gitignored alongside `work/`.
