@@ -107,6 +107,31 @@ def main():
     patch_palette_table()
 
 
+def patch_ball_colours():
+    """The ball painter (seg017_2608) shades draw-struct +0x8 into bp-0x9 and
+    +0x9 into bp-0xA, and its pixel loop fills the body with bp-0xA while using
+    bp-0x9 only for the edge blend. But the producer (seg015_872A) lands the
+    breed FILL colour in +0x8 and the outline in +0x9 -- the reverse of what the
+    painter's fill slot consumes. Taken literally the engine would fill every
+    ball body with the outline colour (244 -> black), which is exactly the
+    colourless/transparent body observed. Swap the two source offsets so the
+    body fill reads the breed-fill field (+0x8) and the edge reads the outline
+    (+0x9). Verified empirically by capture: this makes HONKER render purple.
+    See .omc/swarm/20261227-1958/reports/."""
+    path = os.path.join(ROOT, 'work', 'src', 'seg017.c')
+    src = open(path).read()
+    i = src.find('void seg017_2608(CPU *cpu)')
+    j = src.find('\nvoid seg017_', i + 20)
+    lines = src[i:j].split('\n')
+    src8 = [k for k, l in enumerate(lines) if 'cpu->bx + 0x8' in l]
+    src9 = [k for k, l in enumerate(lines) if 'cpu->bx + 0x9' in l]
+    assert len(src8) == 1 and len(src9) == 1 and src8[0] < src9[0], 'seg017_2608 layout changed'
+    lines[src8[0]] = lines[src8[0]].replace('cpu->bx + 0x8', 'cpu->bx + 0x9')
+    lines[src9[0]] = lines[src9[0]].replace('cpu->bx + 0x9', 'cpu->bx + 0x8')
+    open(path, 'w').write(src[:i] + '\n'.join(lines) + src[j:])
+    print('> patched seg017_2608 fill/outline colour offsets')
+
+
 def patch_palette_table():
     """Seed the engine's 4-byte-per-entry RGBQUAD table at ds:0x622A with the
     game's own out/pal colours after seg011_0B0E parses the script.
@@ -147,25 +172,6 @@ def patch_palette_table():
     }'''
     open(path, 'w').write(src[:i] + body.replace(anchor, seed, 1) + src[j:])
     print('> patched seg011_0B6B out/pal RGBQUAD table seed')
-
-
-def patch_ball_colours():
-    """seg017_2608 reads draw-struct +0x8 (outline) and +0x9 (fill), but
-    seg017_2A37 fills balls with bp-0xA (loaded from +0x8), so every ball
-    fills with the outline colour (244 -> 247 black) instead of its breed
-    fill (e.g. HONKER 95 purple). Swap the two source offsets."""
-    path = os.path.join(ROOT, 'work', 'src', 'seg017.c')
-    src = open(path).read()
-    i = src.find('void seg017_2608(CPU *cpu)')
-    j = src.find('\nvoid seg017_', i + 20)
-    lines = src[i:j].split('\n')
-    src8 = [k for k, l in enumerate(lines) if 'cpu->bx + 0x8' in l]
-    src9 = [k for k, l in enumerate(lines) if 'cpu->bx + 0x9' in l]
-    assert len(src8) == 1 and len(src9) == 1 and src8[0] < src9[0], 'seg017_2608 layout changed'
-    lines[src8[0]] = lines[src8[0]].replace('cpu->bx + 0x8', 'cpu->bx + 0x9')
-    lines[src9[0]] = lines[src9[0]].replace('cpu->bx + 0x9', 'cpu->bx + 0x8')
-    open(path, 'w').write(src[:i] + '\n'.join(lines) + src[j:])
-    print('> patched seg017_2608 fill/outline colour offsets')
 
 
 if __name__ == '__main__':
